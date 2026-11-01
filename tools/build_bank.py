@@ -84,7 +84,8 @@ def excluded() -> set[str]:
 
 def nfc(s: str) -> str:
     """File names on disk may carry decomposed Arabic letters (أ as ا + hamza): compare them composed."""
-    return unicodedata.normalize("NFC", s)
+    """Direction marks (U+200E, U+2066...) some names carry are dropped too."""
+    return re.sub("[‎‏‪-‮⁦-⁩]", "", unicodedata.normalize("NFC", s))
 
 
 ONLY: str | None = None   # --only القدرات: one source folder
@@ -303,6 +304,11 @@ TILE_W = 784       # two pages per row in a 1568-pixel image: the most Claude re
 TILE_MAX_H = 1568
 
 
+QUESTION_WORDS = ("تجميع", "تسريب", "أسئلة", "اسئلة", "سؤال", "اختبار", "محاكي", "نموذج", "نماذج", "توقعات",
+                  "كويز", "تدريب", "بنك", "تجميعات", "مختبرين", "الفترة", "الفتره")
+SUMMARY_WORDS = ("ملخص", "تلخيص", "قوانين", "قواعد", "شرح", "خرائط", "رسومات")
+
+
 def page_key(path: Path, i: int) -> str:
     pix = pymupdf.open(path)[i].get_pixmap(dpi=24, colorspace=pymupdf.csGRAY)
     return hashlib.md5(pix.samples).hexdigest()
@@ -316,7 +322,13 @@ def tiles(folder: Path, count: int) -> None:
     manifest = json.loads(manifest_path.read_text(encoding="utf-8")) if manifest_path.exists() else {"tiles": {}, "seen": {}}
     queued = {tuple(x[:2]) for v in manifest["tiles"].values() for x in v}
     pending = []
-    for p in pdfs():
+    # question files first (by name), smaller first: many distinct sources, while the huge collections mostly
+    # repeat them; summaries, rules and slides last
+    def order(f: Path):
+        name = nfc(f.name)
+        asks = any(w in name for w in QUESTION_WORDS) and not any(w in name for w in SUMMARY_WORDS)
+        return (not asks, len(pymupdf.open(f)))
+    for p in sorted(pdfs(), key=order):
         fid = file_id(p)
         doc = pymupdf.open(p)
         for i in range(len(doc)):
@@ -389,6 +401,20 @@ def redraw(folder: Path, names: list[str]) -> None:
     out(f"أُعيد رسم {len(names)}")
 
 
+def single(folder: Path, names: list[str]) -> None:
+    """Each page of the listed tiles as its own sharp image (tNNNN_k.jpg), for dense pages too small in a tile."""
+    manifest = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
+    by_id = {file_id(p): p for p in SOURCES.rglob("*.pdf")}
+    made = 0
+    for name in names:
+        for k, (fid, page, rel) in enumerate(manifest["tiles"][name], 1):
+            pg = pymupdf.open(by_id[fid])[page - 1]
+            zoom = min(1568 / pg.rect.width, 1568 / pg.rect.height)
+            pg.get_pixmap(matrix=pymupdf.Matrix(zoom, zoom)).save(folder / f"{name}_{k}.png")
+            made += 1
+    out(f"صفحات مفردة: {made}")
+
+
 def ingest(folder: Path) -> None:
     manifest = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
     skip = excluded()
@@ -443,6 +469,8 @@ def main() -> int:
         tiles(Path(sys.argv[2]), count)
     elif cmd == "redraw":
         redraw(Path(sys.argv[2]), [a for a in sys.argv[3:] if a.startswith("t")])
+    elif cmd == "single":
+        single(Path(sys.argv[2]), [a for a in sys.argv[3:] if a.startswith("t")])
     elif cmd == "ingest":
         ingest(Path(sys.argv[2]))
     elif cmd == "write":
