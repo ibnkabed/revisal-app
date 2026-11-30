@@ -27,3 +27,6 @@ Thumbs.db
 /docs/README.md
 /*.txt
 /خطة-*.md
+
+# مقاطع العرض ومخرجاتها تُرفع إلى YouTube لا إلى المستودع
+/exports/
