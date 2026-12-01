@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
 import com.tom_roush.pdfbox.pdmodel.PDDocument
@@ -25,8 +26,8 @@ class Store(context: Context, val folder: File = File(context.filesDir, "Revisal
     private val booksDir get() = File(folder, "books")
     private val textsDir get() = File(folder, "texts")
 
-    var books = listOf<Book>(); private set
-    var sets = listOf<ReviewSet>(); private set
+    var books by mutableStateOf(listOf<Book>()); private set
+    var sets by mutableStateOf(listOf<ReviewSet>()); private set
     private var bankSeen = mutableMapOf<String, List<String>>()
     var explainEach = true; private set
     private var explanations = mutableMapOf<String, String>()
