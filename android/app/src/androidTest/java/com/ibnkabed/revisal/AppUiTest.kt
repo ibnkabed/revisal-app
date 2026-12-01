@@ -156,8 +156,11 @@ class AppUiTest {
             close()
         }
         val store = (ctx.applicationContext as RevisalApp).state.store
-        InstrumentationRegistry.getInstrumentation().runOnMainSync { store.addBook(ctx, Uri.fromFile(pdf), "Science.pdf") }
+        var added: Result<Book>? = null
+        InstrumentationRegistry.getInstrumentation().runOnMainSync { added = runCatching { store.addBook(ctx, Uri.fromFile(pdf), "Science.pdf") } }
+        assertTrue("the book is added: ${added?.exceptionOrNull()}", added?.isSuccess == true)
         tap("المنهج")
+        shot("12a-curriculum")
         waitFor("Science"); shot("12-curriculum-book")
         tap("Science", substring = true)
         waitFor("الملف كله"); shot("13-book")
