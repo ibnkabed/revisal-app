@@ -30,3 +30,6 @@ Thumbs.db
 
 # مقاطع العرض ومخرجاتها تُرفع إلى YouTube لا إلى المستودع
 /exports/
+
+# store materials, local only
+android/store/
