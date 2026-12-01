@@ -1,0 +1,181 @@
+package com.ibnkabed.revisal
+
+import android.graphics.Bitmap
+import android.graphics.Paint
+import android.graphics.pdf.PdfDocument
+import android.net.Uri
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.test.core.app.ActivityScenario
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.FixMethodOrder
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.junit.runners.MethodSorters
+import java.io.File
+
+/**
+ * Walks the app in the emulator: the two banks (drawn on the phone, no AI), a curriculum book written by a stand-in
+ * for the student's AI provider (`FakeAi`: no key and no network in CI), «اشرح لي», the result and «أعد أخطائي»,
+ * and the settings, keeping a screenshot of each step (`.github/workflows/android.yml` pulls them).
+ */
+@RunWith(AndroidJUnit4::class)
+@FixMethodOrder(MethodSorters.NAME_ASCENDING)
+class AppUiTest {
+    @get:Rule val rule = createEmptyComposeRule()
+    private lateinit var scenario: ActivityScenario<MainActivity>
+    private val ctx get() = InstrumentationRegistry.getInstrumentation().targetContext
+
+    /** Answers like a provider would, from the prompt it gets. */
+    class FakeAi : Ai {
+        override val linked = listOf(LinkedProvider("gemini", "test-model", stamp()))
+        override suspend fun chat(messages: List<Pair<String, String>>, jsonMode: Boolean, exclude: Set<String>, temperature: Double): Pair<String, String> {
+            val system = messages.first().second
+            val user = messages.last().second
+            val reply = when {
+                "تستخرج أقسامه" in system -> JSONObject().put("skills", JSONArray(listOf("Photosynthesis", "Plant cells", "Water cycle"))).toString()
+                "مراجع أسئلة" in system -> "{\"bad\":[]}"
+                "اشرح للطالب" in system -> "**Because** the text says so: plants make food from light, water and carbon dioxide."
+                else -> {
+                    val targets = Regex("(?m)^\\d+\\. (.+)$").findAll(user).map { it.groupValues[1] }.toList()
+                    JSONObject().put("questions", JSONArray(targets.mapIndexed { i, s ->
+                        JSONObject().put("skill", s).put("text", "Question ${i + 1} about $s: what do plants need to make food?")
+                            .put("options", JSONArray(listOf("Light ${i + 1}", "Sand ${i + 1}", "Salt ${i + 1}", "Iron ${i + 1}"))).put("answer", 0)
+                    })).toString()
+                }
+            }
+            return reply to "gemini"
+        }
+        override suspend fun gemini(file: ByteArray, mime: String, prompt: String, missing: String) = "The figure shows the answer."
+    }
+
+    @Before fun open() {
+        val app = ctx.applicationContext as RevisalApp
+        app.state = AppState(Store(ctx), FakeAi(), BankStore(ctx))
+        scenario = ActivityScenario.launch(MainActivity::class.java)
+    }
+
+    @After fun close() = scenario.close()
+
+    private fun shot(name: String) {
+        rule.waitForIdle()
+        Thread.sleep(600)
+        val inst = InstrumentationRegistry.getInstrumentation()
+        val bmp = inst.uiAutomation.takeScreenshot() ?: return
+        val dir = File(inst.targetContext.getExternalFilesDir(null), "uitest").apply { mkdirs() }
+        File(dir, "$name.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
+    private fun waitFor(text: String, timeout: Long = 15_000) = rule.waitUntil(timeout) {
+        rule.onAllNodes(hasText(text, substring = true)).fetchSemanticsNodes().isNotEmpty()
+    }
+
+    private fun tap(text: String, substring: Boolean = false) {
+        val m = hasText(text, substring = substring) and hasClickAction()
+        rule.waitUntil(15_000) { rule.onAllNodes(m).fetchSemanticsNodes().isNotEmpty() }
+        rule.onAllNodes(m).onFirst().performScrollTo().performClick()
+        rule.waitForIdle()
+    }
+
+    /** Answers every question of the open review: the first option each time, then «التالي» or «النتيجة». */
+    private fun answerAll(prefix: String) {
+        var n = 0
+        while (rule.onAllNodes(hasText("من", substring = true) and hasText("٪", substring = true)).fetchSemanticsNodes().isEmpty() &&
+            rule.onAllNodes(hasTestTag("option-أ")).fetchSemanticsNodes().isNotEmpty() && n < 12) {
+            rule.onAllNodes(hasTestTag("option-أ")).onFirst().performScrollTo().performClick()
+            rule.waitForIdle()
+            if (n == 0) shot("$prefix-question-answered")
+            val next = if (rule.onAllNodes(hasText("التالي") and hasClickAction()).fetchSemanticsNodes().isNotEmpty()) "التالي" else "النتيجة"
+            tap(next)
+            n++
+        }
+    }
+
+    @Test fun test1_Tahsili() {
+        waitFor("المنهج"); shot("01-curriculum-empty")
+        tap("التحصيلي")
+        waitFor("تقدّمك في البنك"); shot("02-tahsili")
+        tap("ابدأ المراجعة")
+        rule.waitUntil(15_000) { rule.onAllNodes(hasTestTag("option-أ")).fetchSemanticsNodes().isNotEmpty() }
+        shot("03-tahsili-question")
+        answerAll("04-tahsili")
+        waitFor("٪"); shot("05-tahsili-result")
+        val set = (ctx.applicationContext as RevisalApp).state.store.history(Track.TAHSILI).first()
+        assertEquals(10, set.questions.size)
+        assertTrue("finished", set.finishedAt != null)
+        if (set.missed.isNotEmpty()) {
+            tap("أعد أخطائي", substring = true)
+            rule.waitUntil(10_000) { rule.onAllNodes(hasTestTag("option-أ")).fetchSemanticsNodes().isNotEmpty() }
+            shot("06-retry-missed")
+            tap("إغلاق")
+        } else tap("إغلاق")
+    }
+
+    @Test fun test2_Qudurat() {
+        tap("القدرات")
+        waitFor("تقدّمك في البنك"); shot("07-qudurat")
+        tap("ابدأ المراجعة")
+        rule.waitUntil(15_000) { rule.onAllNodes(hasTestTag("option-أ")).fetchSemanticsNodes().isNotEmpty() }
+        shot("08-qudurat-question")
+        answerAll("09-qudurat")
+        waitFor("٪"); shot("10-qudurat-result")
+        tap("إغلاق")
+        waitFor("المراجعات السابقة"); shot("11-qudurat-history")
+    }
+
+    @Test fun test3_Curriculum() {
+        // a two-page science book, written as a real PDF
+        val pdf = File(ctx.cacheDir, "Science.pdf")
+        PdfDocument().apply {
+            val paint = Paint().apply { textSize = 12f }
+            for (p in 1..2) {
+                val page = startPage(PdfDocument.PageInfo.Builder(595, 842, p).create())
+                repeat(40) { line -> page.canvas.drawText("Page $p line $line: plants make their food by photosynthesis using light, water and air.", 30f, 40f + line * 18, paint) }
+                finishPage(page)
+            }
+            pdf.outputStream().use { writeTo(it) }
+            close()
+        }
+        val store = (ctx.applicationContext as RevisalApp).state.store
+        InstrumentationRegistry.getInstrumentation().runOnMainSync { store.addBook(ctx, Uri.fromFile(pdf), "Science.pdf") }
+        tap("المنهج")
+        waitFor("Science"); shot("12-curriculum-book")
+        tap("Science", substring = true)
+        waitFor("الملف كله"); shot("13-book")
+        tap("ابدأ المراجعة")
+        rule.waitUntil(30_000) { rule.onAllNodes(hasTestTag("option-أ")).fetchSemanticsNodes().isNotEmpty() }
+        shot("14-curriculum-question")
+        rule.onAllNodes(hasTestTag("option-أ")).onFirst().performClick()
+        tap("اشرح لي")
+        waitFor("photosynthesis"); shot("15-explained")
+        tap("التالي")
+        answerAll("16-curriculum")
+        waitFor("٪"); shot("17-curriculum-result")
+        val set = store.history(Track.CURRICULUM).first()
+        assertEquals(10, set.questions.size)
+        assertTrue("skills recorded", store.sortedBooks.first().units.first().skills.size == 3)
+        tap("إغلاق")
+    }
+
+    @Test fun test4_Settings() {
+        tap("الإعدادات")
+        waitFor("Google Gemini"); shot("18-settings")
+        rule.onNode(hasScrollAction()).performScrollToNode(hasText("Revisal على GitHub"))
+        shot("19-settings-about")
+    }
+}
