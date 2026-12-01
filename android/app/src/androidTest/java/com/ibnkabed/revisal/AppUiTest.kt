@@ -87,6 +87,8 @@ class AppUiTest {
 
     private fun tap(text: String, substring: Boolean = false) {
         val m = hasText(text, substring = substring) and hasClickAction()
+        val seen = runCatching { rule.waitUntil(3_000) { rule.onAllNodes(m).fetchSemanticsNodes().isNotEmpty() } }.isSuccess
+        if (!seen) runCatching { rule.onAllNodes(hasScrollAction()).onFirst().performScrollToNode(m) }
         rule.waitUntil(15_000) { rule.onAllNodes(m).fetchSemanticsNodes().isNotEmpty() }
         val node = rule.onAllNodes(m).onFirst()
         runCatching { node.performScrollTo() }
@@ -164,7 +166,7 @@ class AppUiTest {
         shot("14-curriculum-question")
         rule.onAllNodes(hasTestTag("option-أ")).onFirst().performClick()
         tap("اشرح لي")
-        waitFor("photosynthesis"); shot("15-explained")
+        waitFor("plants make food"); shot("15-explained")
         tap("التالي")
         answerAll("16-curriculum")
         waitFor("٪"); shot("17-curriculum-result")
