@@ -160,15 +160,7 @@ class AppUiTest {
         InstrumentationRegistry.getInstrumentation().runOnMainSync { added = runCatching { store.addBook(ctx, Uri.fromFile(pdf), "Science.pdf") } }
         assertTrue("the book is added: ${added?.exceptionOrNull()}", added?.isSuccess == true)
         tap("المنهج")
-        val live = runCatching { waitFor("Science", 5_000) }.isSuccess
-        android.util.Log.w("RevisalTest", "book shown without reopening: $live")
-        if (!live) {
-            shot("12a-curriculum-not-updated")
-            scenario.close()
-            scenario = ActivityScenario.launch(MainActivity::class.java)
-            tap("المنهج")
-        }
-        waitFor("Science"); shot("12-curriculum-book")
+        waitFor("Science", 5_000); shot("12-curriculum-book")    // shows at once, without reopening the app
         tap("Science", substring = true)
         waitFor("الملف كله"); shot("13-book")
         tap("ابدأ المراجعة")
