@@ -1,5 +1,5 @@
 # Revisal iPhone app: checks the review rules and the bundled question banks, then builds an unsigned IPA
-# for Sideloadly. A pushed tag v* also attaches the IPA to a GitHub Release.
+# installed with Downloadal. A pushed tag v* also attaches the IPA to a GitHub Release.
 name: Build Revisal IPA
 
 on:
