@@ -12,9 +12,9 @@
 
 ## مقطع توضيحي
 
-[![شاهد المقطع التوضيحي لتطبيق Revisal](docs/video/demo.gif)](https://youtu.be/OfxgbbrDcUA)
+[![شاهد المقطع التوضيحي لتطبيق Revisal](docs/video/demo.gif)](https://youtu.be/hD-Tv-LuSQI)
 
-**[شاهد المقطع كاملًا بالصوت على YouTube](https://youtu.be/OfxgbbrDcUA)**
+**[شاهد المقطع كاملًا على YouTube](https://youtu.be/hD-Tv-LuSQI)**
 
 ## صور من التطبيق
 
