@@ -1,6 +1,6 @@
 # Revisal
 
-**[⬇️ للآيفون (Revisal-unsigned.ipa)](https://github.com/ibnkabed/revisal-app/releases/latest/download/Revisal-unsigned.ipa)** · **[⬇️ للأندرويد (Revisal.apk)](https://github.com/ibnkabed/revisal-app/releases/latest/download/Revisal.apk)** · [دليل الاستخدام](دليل-الاستخدام.md) · [كل الإصدارات](https://github.com/ibnkabed/revisal-app/releases)
+**[⬇️ للآيفون (Revisal-unsigned.ipa)](https://github.com/ibnkabed/revisal-app/releases/latest/download/Revisal-unsigned.ipa)** · **[📲 للأندرويد من AppGallery](https://appgallery.huawei.com/app/C120071567)** · [Revisal.apk](https://github.com/ibnkabed/revisal-app/releases/latest/download/Revisal.apk) · [دليل الاستخدام](دليل-الاستخدام.md) · [كل الإصدارات](https://github.com/ibnkabed/revisal-app/releases)
 
 تطبيق مجاني ومفتوح المصدر للآيفون والأندرويد يساعد الطالب على مراجعة ما ذاكره، في المواد الدراسية وفي اختبارات قياس (القدرات والتحصيلي)، بأسئلة «اختر الإجابة الصحيحة» من أربعة خيارات. وكل الحل على الجوال نفسه: لا طباعة ولا أوراق.
 
@@ -48,7 +48,7 @@
 
 والخطوات كاملة في [دليل الاستخدام](دليل-الاستخدام.md).
 
-وفي الأندرويد: نزّل `Revisal.apk` من الصفحة نفسها وافتحه على الجوال، واسمح بالتثبيت من المتصفح أو مدير الملفات مرة واحدة.
+وفي الأندرويد: ثبّته مباشرة من متجر [HUAWEI AppGallery](https://appgallery.huawei.com/app/C120071567)، أو افتح المتجر واكتب في البحث: Revisal. ومن لا يستخدم AppGallery ينزّل `Revisal.apk` من الصفحة نفسها ويفتحه على الجوال، ويسمح بالتثبيت من المتصفح أو مدير الملفات مرة واحدة.
 
 ## مزودو الذكاء الاصطناعي
 
