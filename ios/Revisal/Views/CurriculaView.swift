@@ -152,6 +152,9 @@ struct BookView: View {
 
                 let history = store.history(.curriculum, bookId: bookId)
                 if !history.isEmpty {
+                    Section {
+                        NavigationLink { MySkillsView(track: .curriculum, bookId: bookId) } label: { Label("مهاراتي", systemImage: "target") }
+                    }
                     Section("المراجعات السابقة") {
                         ForEach(history) { set in
                             Button { opened = OpenSet(id: set.id) } label: { HistoryRow(set: set) }

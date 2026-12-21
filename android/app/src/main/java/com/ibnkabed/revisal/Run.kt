@@ -73,7 +73,7 @@ fun RunScreen(app: AppState, startId: String, close: () -> Unit) {
     fun retry() {
         val s = set ?: return
         if (s.missed.isEmpty()) return
-        val next = ReviewSet(title = s.title + " · أخطائي", source = s.source, questions = ReviewRules.balanceKeepingFixed(s.missed), unitId = s.unitId)
+        val next = ReviewSet(title = s.title + if (s.isRetry) "" else ReviewSet.RETRY_SUFFIX, source = s.source, questions = ReviewRules.balanceKeepingFixed(s.missed), unitId = s.unitId)
         store.add(next); index = 0; setId = next.id
     }
 
@@ -124,7 +124,7 @@ fun QuestionPage(app: AppState, set: ReviewSet, index: Int, explain: Boolean, go
         }
         if (explain && chosen != null) {
             Feedback(chosen == q.answer, q.options[q.answer], optionLetters[q.answer], q.explanation)
-            ExplainBox(app, q, set.source.track, set.unitId)
+            ExplainBox(app, q, chosen, set.source.track, set.unitId)
             Button(::next, Modifier.fillMaxWidth().height(50.dp), colors = ButtonDefaults.buttonColors(containerColor = theme.color)) {
                 Text(if (i + 1 < set.questions.size) "التالي" else "النتيجة")
             }
@@ -289,22 +289,30 @@ fun AnswerRow(app: AppState, n: Int, q: ReviewQuestion, chosen: Int?, track: Tra
         else if (chosen == null) Text("لم تُجب", color = Color(0xFFD32F2F), fontSize = 14.sp)
         Text("الصحيحة: ${optionLetters[q.answer]}) ${q.options[q.answer]}", color = Color(0xFF2E7D32), fontSize = 14.sp)
         if (q.explanation.isNotEmpty()) Footer(q.explanation)
-        ExplainBox(app, q, track, unitId)
+        ExplainBox(app, q, chosen, track, unitId)
     }
 }
 
-/** «اشرح لي»: the student's own linked provider explains why the answer is right, once; kept on the phone. */
+/** «اشرح لي»: the student's own linked provider explains why the answer is right, starting from the student's
+ *  own choice when it was wrong, once for each choice; kept on the phone. One from before 1.2 stays readable. */
 @Composable
-fun ExplainBox(app: AppState, q: ReviewQuestion, track: Track, unitId: String?) {
+fun ExplainBox(app: AppState, q: ReviewQuestion, chosen: Int?, track: Track, unitId: String?) {
     if (q.explanation.isNotEmpty()) return
     val scope = rememberCoroutineScope()
     var asking by remember(q.id) { mutableStateOf(false) }
     var error by remember(q.id) { mutableStateOf<String?>(null) }
     app.store.version
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        val saved = app.store.explanation(q.id)
+        val key = ReviewRules.explanationKey(q, chosen)
+        val saved = app.store.explanation(key)
+        val old = if (saved == null) app.store.explanation(q.id) else null
+        (saved ?: old)?.let {
+            Text(if (saved == null) "شرح محفوظ من قبل" else "الشرح", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(it, fontSize = 15.sp)
+            if (old != null && ReviewRules.mentionsLetter(old)) Text("قد تشير الحروف في هذا الشرح إلى ترتيب سابق للخيارات.", fontSize = 12.sp, color = Color(0xFFEF6C00))
+        }
         when {
-            saved != null -> { Text("الشرح", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant); Text(saved, fontSize = 15.sp) }
+            saved != null -> {}
             asking -> Row(verticalAlignment = Alignment.CenterVertically) { CircularProgressIndicator(Modifier.size(20.dp)); Spacer(Modifier.width(8.dp)); Text("أطلب الشرح…") }
             else -> OutlinedButton({
                 if (app.ai.linked.isEmpty()) { error = "الشرح يكتبه الذكاء الاصطناعي بمفتاحك المجاني: اربط مزوّدًا من «الإعدادات»، وGemini يكفي."; return@OutlinedButton }
@@ -312,17 +320,17 @@ fun ExplainBox(app: AppState, q: ReviewQuestion, track: Track, unitId: String?) 
                 scope.launch {
                     try {
                         val image = q.image?.let { name -> app.banks.image(name)?.let { it to name.substringAfterLast('.').lowercase() } }
-                        val messages = ReviewRules.explainMessages(q, track, image != null, unitId?.let { app.store.unitText(it) })
+                        val messages = ReviewRules.explainMessages(q, chosen, track, image != null, unitId?.let { app.store.unitText(it) })
                         val reply = if (image != null) {
                             app.ai.gemini(image.first, mapOf("png" to "image/png", "webp" to "image/webp")[image.second] ?: "image/jpeg",
                                 messages.joinToString("\n\n") { it.second }, "في هذا السؤال شكل يراه Gemini وحده: اربط Gemini من «الإعدادات» ليشرحه.")
                         } else app.ai.chat(messages, false, emptySet(), 0.3).first
                         val text = ReviewRules.cleanExplanation(reply)
-                        if (text == null) error = "لم يصل شرح. جرّب مرة أخرى." else app.store.saveExplanation(q.id, text)
+                        if (text == null) error = "لم يصل شرح. جرّب مرة أخرى." else app.store.saveExplanation(key, text)
                     } catch (e: Exception) { error = e.message }
                     asking = false
                 }
-            }) { Icon(Icons.Filled.ChatBubbleOutline, null); Spacer(Modifier.width(6.dp)); Text("اشرح لي") }
+            }) { Icon(Icons.Filled.ChatBubbleOutline, null); Spacer(Modifier.width(6.dp)); Text(if (old == null) "اشرح لي" else "اشرح لي من جديد") }
         }
         error?.let { Text(it, color = Color(0xFFD32F2F), fontSize = 14.sp) }
     }

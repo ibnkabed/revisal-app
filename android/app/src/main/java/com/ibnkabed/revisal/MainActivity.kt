@@ -43,6 +43,10 @@ import java.util.Locale
 /** Everything the screens share. */
 class AppState(val store: Store, val ai: Ai, val banks: BankStore) {
     var openSet by mutableStateOf<String?>(null)
+    /** «مهاراتي» of a bank (null) or of one book, over the tab it was opened from. */
+    var skillsOf by mutableStateOf<Pair<Track, String?>?>(null)
+    /** The open book, here so it is still open after a review or «مهاراتي». */
+    var bookId by mutableStateOf<String?>(null)
 }
 
 class MainActivity : ComponentActivity() {
@@ -78,6 +82,11 @@ fun Root(app: AppState) {
     if (open != null) {
         BackHandler { app.openSet = null }
         RunScreen(app, open) { app.openSet = null }
+        return
+    }
+    app.skillsOf?.let { (track, book) ->
+        BackHandler { app.skillsOf = null }
+        MySkillsScreen(app, track, book) { app.skillsOf = null }
         return
     }
     Scaffold(bottomBar = {
@@ -158,12 +167,11 @@ fun LazyListScope.history(app: AppState, list: List<ReviewSet>) {
 fun CurriculaScreen(app: AppState) {
     val store = app.store
     val context = LocalContext.current
-    var bookId by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     store.version
-    bookId?.let { id ->
-        BackHandler { bookId = null }
-        BookScreen(app, id) { bookId = null }
+    app.bookId?.let { id ->
+        BackHandler { app.bookId = null }
+        BookScreen(app, id) { app.bookId = null }
         return
     }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
@@ -191,7 +199,7 @@ fun CurriculaScreen(app: AppState) {
             }
         }
         items(store.sortedBooks, key = { it.id }) { b ->
-            ElevatedCard(Modifier.fillMaxWidth().clickable { bookId = b.id }, shape = RoundedCornerShape(16.dp)) {
+            ElevatedCard(Modifier.fillMaxWidth().clickable { app.bookId = b.id }, shape = RoundedCornerShape(16.dp)) {
                 Column(Modifier.padding(16.dp)) {
                     Text(b.name, fontWeight = FontWeight.Bold)
                     Footer((if (b.subject.isEmpty()) "" else b.subject + " · ") + pagesWord(b.pages) + " · " + unitsWord(b.units.size))
@@ -282,7 +290,9 @@ fun BookScreen(app: AppState, bookId: String, back: () -> Unit) {
             }
         }
         item { ProgressLines(lines, running, error) }
-        history(app, store.history(Track.CURRICULUM, bookId))
+        val reviews = store.history(Track.CURRICULUM, bookId)
+        if (reviews.isNotEmpty()) item { SkillsLink { app.skillsOf = Track.CURRICULUM to bookId } }
+        history(app, reviews)
     }
 
     editing?.let { (u, isNew) -> UnitDialog(app, book, u, isNew) { editing = null } }
@@ -370,6 +380,7 @@ fun BankScreen(app: AppState, track: Track) {
                     Footer("تأتي الأسئلة من بنك ${track.title} بلا تكرار حتى تمر عليها كلها، ثم تبدأ دورة جديدة. وبعد كل اختيار تظهر الإجابة الصحيحة.")
                 }
             }
+            item { SkillsLink { app.skillsOf = track to null } }
             item {
                 Panel {
                     Text("تقدّمك في البنك", fontWeight = FontWeight.SemiBold)

@@ -40,6 +40,10 @@ struct BankView: View {
                         Text("تأتي الأسئلة من بنك \(track.title) بلا تكرار حتى تمر عليها كلها، ثم تبدأ دورة جديدة. وبعد كل اختيار تظهر الإجابة الصحيحة.")
                     }
 
+                    Section {
+                        NavigationLink { MySkillsView(track: track) } label: { Label("مهاراتي", systemImage: "target") }
+                    }
+
                     Section("تقدّمك في البنك") {
                         ForEach(bank.sections) { s in
                             progressRow(s.name, pool: Bank.pool(bank, section: s.id))

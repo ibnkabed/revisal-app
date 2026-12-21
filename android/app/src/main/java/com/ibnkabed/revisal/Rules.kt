@@ -189,16 +189,29 @@ object ReviewRules {
 
     // explain on request
 
-    fun explainMessages(q: ReviewQuestion, track: Track, hasImage: Boolean, reference: String? = null): List<Pair<String, String>> {
+    /** Where the explanation of this choice is kept: the question's id and the option's text, which «أعد أخطائي» reorders. */
+    fun explanationKey(q: ReviewQuestion, chosen: Int?) = q.id + "|" + (q.options.getOrNull(chosen ?: q.answer) ?: "")
+
+    private val letterNamed = Regex("(?:الخيار|البديل|الإجابة|الاختيار)\\s*[(«\"]?\\s*[أابجد](?![\\p{L}\\p{M}\\p{N}])|(?<![\\p{L}\\p{M}\\p{N}])[أبجد]\\s?\\)")
+    /** Whether an explanation names an option by its letter: one from before 1.2 may then point to another option. */
+    fun mentionsLetter(text: String) = letterNamed.containsMatchIn(text)
+
+    fun explainMessages(q: ReviewQuestion, chosen: Int?, track: Track, hasImage: Boolean, reference: String? = null): List<Pair<String, String>> {
         val exam = when (track) { Track.QUDURAT -> "اختبار القدرات العامة"; Track.TAHSILI -> "الاختبار التحصيلي"; else -> "مراجعة المنهج" }
+        val wrong = chosen?.takeIf { it != q.answer }?.let { q.options.getOrNull(it) }
+        val start = if (wrong == null) "لماذا هذه الإجابة صحيحة: " else
+            "خطأه، ابدأ باختياره: لماذا يبدو صحيحًا، وأين يخطئ بالضبط. ثم بيّن لماذا الإجابة المعتمدة صحيحة: "
+        val end = if (wrong == null) "، ثم لماذا أقرب بديل خاطئ خطأ. " else ". "
         val system = "أنت معلم سعودي خبير في $exam. يُعطى لك سؤال «اختر الإجابة الصحيحة» وبدائله الأربعة والإجابة الصحيحة " +
-            "المعتمدة. اشرح للطالب بالعربية الفصحى المبسطة لماذا هذه الإجابة صحيحة: خطوات الحل باختصار في المسائل، " +
-            "والمعنى أو العلاقة في الأسئلة اللفظية، ثم لماذا أقرب بديل خاطئ خطأ. لا تغيّر الإجابة المعتمدة ولا تشكك فيها. " +
+            "المعتمدة. اشرح للطالب بالعربية الفصحى المبسطة ${start}خطوات الحل باختصار في المسائل، " +
+            "والمعنى أو العلاقة في الأسئلة اللفظية${end}لا تغيّر الإجابة المعتمدة ولا تشكك فيها. " +
+            "اذكر أي بديل بنصه، ولا تشر إليه بحرف أو رقم أو ترتيب، لأن ترتيب البدائل يتغير. " +
             "نص عادي بلا عناوين ولا رموز Markdown، في ${MAX_EXPLANATION / 2} حرف تقريبًا ولا يتجاوز $MAX_EXPLANATION."
         var user = (if (q.skill.isEmpty()) "" else "المهارة: ${q.skill}\n") + "السؤال: ${q.text}\n"
         if (hasImage) user += "(مع السؤال شكل في الصورة المرفقة)\n"
-        q.options.forEachIndexed { k, o -> if (k < 4) user += "${optionLetters[k]}) $o\n" }
-        if (q.answer in 0 until minOf(q.options.size, 4)) user += "الإجابة الصحيحة: ${optionLetters[q.answer]}) ${q.options[q.answer]}"
+        user += "البدائل:\n" + q.options.joinToString("") { "- $it\n" }
+        q.options.getOrNull(q.answer)?.let { user += "الإجابة الصحيحة: $it" }
+        if (wrong != null) user += "\nاختيار الطالب، وهو خطأ: $wrong"
         if (!reference.isNullOrEmpty()) {
             user += "\n\nالسؤال مكتوب من هذا النص، وقد يكون ملخصًا مختصرًا بلا شرح. اعتمد عليه أولًا ولا تخالفه، " +
                 "وإن لم يكفِ لبيان السبب فاشرح من معرفتك بالمادة في حدود مستوى الطالب:\n" + reference.take(MAX_REFERENCE)
@@ -212,6 +225,49 @@ object ReviewRules {
         if (s.isEmpty()) return null
         if (s.length > MAX_EXPLANATION) s = s.take(MAX_EXPLANATION).trim() + "…"
         return s
+    }
+}
+
+/** One skill of «مهاراتي». `place` is the bank section, or the المنهج unit's id; `earlier` and `later` are the
+ *  percents of the older and newer halves of its questions, null when they are too few. */
+data class SkillStat(val place: String, val skill: String, val right: Int, val questions: Int, val earlier: Int?, val later: Int?) {
+    val id get() = SkillStats.key(place, skill)
+    val percent get() = SkillStats.percent(right, questions)
+    val early get() = questions < SkillStats.ENOUGH_QUESTIONS
+    val weak get() = percent < SkillStats.PASS_PERCENT
+    val improved get() = earlier != null && later != null && later >= earlier + SkillStats.CLEAR_CHANGE
+}
+
+/** «مهاراتي», the same rules as ios/Revisal/Review/SkillStats.swift: fixed code on the phone, no AI. */
+object SkillStats {
+    const val PASS_PERCENT = 60
+    const val ENOUGH_QUESTIONS = 3
+    const val CLEAR_CHANGE = 10
+
+    fun key(place: String, skill: String) = "$place|$skill"
+    fun percent(right: Int, total: Int) = if (total == 0) 0 else Math.round(right * 100.0 / total).toInt()
+
+    /** Each skill of the finished reviews, the weakest first. «أعد أخطائي» does not count: its answers were just seen. */
+    fun of(sets: List<ReviewSet>): List<SkillStat> {
+        val answers = LinkedHashMap<Pair<String, String>, MutableList<Boolean>>()
+        for (s in sets.filter { it.finishedAt != null && !it.isRetry }.sortedWith(compareBy({ it.finishedAt }, { it.id })))
+            s.questions.forEachIndexed { i, q ->
+                if (q.skill.isEmpty()) return@forEachIndexed
+                val place = if (s.source.track == Track.CURRICULUM) s.unitId ?: s.source.unitId ?: "" else q.section ?: ""
+                answers.getOrPut(place to q.skill) { mutableListOf() } += s.choices[i] == q.answer
+            }
+        return answers.map { (k, list) ->
+            val half = list.size / 2
+            val enough = half >= ENOUGH_QUESTIONS
+            SkillStat(k.first, k.second, list.count { it }, list.size,
+                if (enough) percent(list.take(half).count { it }, half) else null, if (enough) percent(list.takeLast(half).count { it }, half) else null)
+        }.sortedWith(compareBy({ it.percent }, { -it.questions }, { it.id }))
+    }
+
+    /** «راجع مهاراتي الضعيفة» in a unit: the weak skills it still has, the weakest first, going round until `count`. */
+    fun targets(stats: List<SkillStat>, unit: BookUnit, count: Int): List<String> {
+        val weak = stats.filter { it.weak && it.place == unit.id && it.skill in unit.skills }.map { it.skill }
+        return if (weak.isEmpty() || count <= 0) emptyList() else (0 until count).map { weak[it % weak.size] }
     }
 }
 
@@ -271,19 +327,26 @@ object Bank {
 
     fun pool(bank: BankFile, section: String?) = if (section == null) bank.questions else bank.questions.filter { bank.section[it.id] == section }
 
-    /** `count` questions of the pool and the ids seen afterwards; unseen first, then a new round. */
-    fun draw(pool: List<ReviewQuestion>, count: Int, seen: Set<String>, rng: Random = Random.Default): Pair<List<ReviewQuestion>, Set<String>> {
+    /** `count` questions of the pool and the ids seen afterwards; unseen first, then a new round. `weak`
+     *  (SkillStats.key of section and skill) come first among the unseen: they change the order only, never the round. */
+    fun draw(pool: List<ReviewQuestion>, count: Int, seen: Set<String>, weak: Set<String> = emptySet(), rng: Random = Random.Default): Pair<List<ReviewQuestion>, Set<String>> {
+        fun take(list: List<ReviewQuestion>, n: Int): List<ReviewQuestion> {
+            if (weak.isEmpty()) return spread(list, n, rng)
+            val (first, others) = list.partition { SkillStats.key(it.section ?: "", it.skill) in weak }
+            val picked = spread(first, n, rng)
+            return picked + spread(others, n - picked.size, rng)
+        }
         if (pool.isEmpty() || count <= 0) return emptyList<ReviewQuestion>() to seen
         val s = seen.toMutableSet()
         var picked = listOf<ReviewQuestion>()
         var fresh = pool.filter { it.id !in s }
         if (fresh.size < count) {
-            picked = spread(fresh, fresh.size, rng)
+            picked = take(fresh, fresh.size)
             pool.forEach { s.remove(it.id) }
             val taken = picked.map { it.id }.toSet()
             fresh = pool.filter { it.id !in taken }
         }
-        picked = picked + spread(fresh, minOf(count - picked.size, fresh.size), rng)
+        picked = picked + take(fresh, minOf(count - picked.size, fresh.size))
         picked.forEach { s.add(it.id) }
         return picked to s
     }

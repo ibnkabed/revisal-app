@@ -1,7 +1,7 @@
 import Foundation
 
 // CI only (macOS): checks Revisal's pure rules without a phone.
-//   RevisalCheck --review-selftest      the question checks, skills, targets, letter balance
+//   RevisalCheck --review-selftest      the question checks, skills, targets, letter balance, «اشرح لي», «مهاراتي»
 //   RevisalCheck --bank-selftest        bank loading and the no-repeat draw
 //   RevisalCheck --bank-check <folder>  every bank/<track>.json in the repository loads without an error
 
@@ -89,19 +89,77 @@ func reviewSelftest() {
           && mixed.allSatisfy { $0.options[$0.answer].hasPrefix("r") || $0.text == "قارن" }, "bank: other options are shuffled, the right one kept")
     let bankQ = ReviewQuestion(skill: "التناظر", text: "قلم : كتابة", options: ["كتاب : مكتبة", "مقص : قص", "ورق : شجر", "معلم : طالب"],
                                answer: 1, explanation: "")
-    let ask = ReviewRules.explainMessages(bankQ, track: .qudurat, hasImage: true)
-    check(ask.count == 2 && ask[1]["content"]!.contains("الإجابة الصحيحة: ب) مقص : قص") && ask[1]["content"]!.contains("الصورة")
+    let ask = ReviewRules.explainMessages(bankQ, chosen: 1, track: .qudurat, hasImage: true)
+    check(ask.count == 2 && ask[1]["content"]!.contains("الإجابة الصحيحة: مقص : قص") && ask[1]["content"]!.contains("الصورة")
           && ask[0]["content"]!.contains("القدرات"), "explain: the bank's right answer and the figure are in the request")
     check(ReviewRules.cleanExplanation("```\n## الحل\n**المقص** أداة للقص.\n\n\n\nكما القلم للكتابة.\n```") == "الحل\nالمقص أداة للقص.\n\nكما القلم للكتابة.",
           "explain: fences, Markdown marks and blank runs are removed")
-    let unitAsk = ReviewRules.explainMessages(bankQ, track: .curriculum, hasImage: false, reference: "نص الوحدة")
+    let unitAsk = ReviewRules.explainMessages(bankQ, chosen: nil, track: .curriculum, hasImage: false, reference: "نص الوحدة")
     check(unitAsk[1]["content"]!.hasSuffix("نص الوحدة") && !unitAsk[1]["content"]!.contains("الصورة"),
           "explain: a curriculum question carries its unit's pages")
+    let wrongAsk = ReviewRules.explainMessages(bankQ, chosen: 3, track: .qudurat, hasImage: false)
+    check(wrongAsk[1]["content"]!.contains("اختيار الطالب، وهو خطأ: معلم : طالب") && wrongAsk[0]["content"]!.contains("ابدأ باختياره")
+          && wrongAsk[0]["content"]!.contains("لا تغيّر الإجابة المعتمدة"), "explain: a wrong choice is sent and the explanation starts from it")
+    check(!ask[1]["content"]!.contains("اختيار الطالب") && !ask[0]["content"]!.contains("ابدأ باختياره"), "explain: a right choice is not called wrong")
+    check([ask, wrongAsk, unitAsk].allSatisfy { m in !m.contains { ReviewRules.mentionsLetter($0["content"]!) } }, "explain: no option is named by a letter")
+    var turned = bankQ
+    turned.options = bankQ.options.reversed()
+    turned.answer = 2
+    check(ReviewRules.explanationKey(bankQ, chosen: 3) == ReviewRules.explanationKey(turned, chosen: 0)
+          && ReviewRules.explanationKey(bankQ, chosen: 3) != ReviewRules.explanationKey(bankQ, chosen: 0)
+          && ReviewRules.explanationKey(bankQ, chosen: nil) == ReviewRules.explanationKey(turned, chosen: 2),
+          "explain: the saved explanation follows the option's text, not its place")
+    check(["الخيار ب خطأ", "لأن (ج) أقرب، والبديل د بعيد", "ب) مقص"].allSatisfy(ReviewRules.mentionsLetter)
+          && !["المقص أداة للقص", "الخيار بعيد عن المعنى", "دالة الجيب (س)"].contains(where: ReviewRules.mentionsLetter), "explain: old letters are noticed")
     check(ReviewRules.cleanExplanation("  \n ") == nil, "explain: an empty reply is refused")
     check(ReviewRules.cleanExplanation(String(repeating: "ا", count: 2000))!.count == ReviewRules.maxExplanation + 1,
           "explain: a long reply is capped")
     let prompt = ReviewRules.userPrompt(subject: "لغتي", targets: ["أ", "ب"], text: "النص", avoid: ["قديم"])
     check(prompt.contains("1. أ") && prompt.contains("2. ب") && prompt.contains("- قديم"), "the prompt lists the skills and the old stems")
+}
+
+/// The same cases as android/.../SkillStatsTest.kt.
+func skillStatsSelftest() {
+    func set(_ day: Int, _ answers: [(String, Bool)], retry: Bool = false, done: Bool = true, track: Track = .qudurat) -> ReviewSet {
+        let qs = answers.map { ReviewQuestion(skill: $0.0, text: "q", options: ["1", "2", "3", "4"], answer: 0, explanation: "", section: "verbal") }
+        var s = ReviewSet(title: "القدرات" + (retry ? ReviewSet.retrySuffix : ""), source: ReviewSource(track: track, count: 10), questions: qs)
+        s.choices = answers.map { $0.1 ? 0 : 1 }
+        s.unitId = track == .curriculum ? "u1" : nil
+        if done { s.finishedAt = "2026-01-0\(day)T00:00:00Z" }
+        return s
+    }
+    let old = set(1, [("أ", false), ("أ", false), ("أ", true), ("ب", true), ("ج", false), ("", false)])
+    let new = set(2, [("أ", true), ("أ", true), ("أ", false), ("ب", true), ("ب", false)])
+    let stats = SkillStats.of([new, old, set(3, [("أ", true), ("ج", true)], retry: true), set(4, [("ب", false)], done: false)])
+    check(stats.map(\.skill) == ["ج", "أ", "ب"] && stats.map(\.percent) == [0, 50, 67], "my skills: weakest first, from finished reviews only")
+    check(stats.map(\.questions) == [1, 6, 3] && stats.map(\.early) == [true, false, false], "my skills: the questions behind each, a first sign under 3")
+    check(stats[1].earlier == 33 && stats[1].later == 67 && stats[1].improved, "my skills: the newer half against the older one")
+    check(stats[2].earlier == nil && !stats[2].improved, "my skills: too few questions say nothing about improving")
+    check(stats.filter(\.weak).map(\.skill) == ["ج", "أ"] && SkillStats.of([]).isEmpty, "my skills: under 60 is weak")
+
+    var unit = Unit(name: "u", pageFrom: 1, pageTo: 2)
+    unit.id = "u1"
+    unit.skills = ["أ", "ب"]
+    let mine = SkillStats.of([set(1, [("أ", false), ("ج", false), ("ب", true)], track: .curriculum)])
+    check(SkillStats.targets(mine, unit: unit, count: 3) == ["أ", "أ", "أ"], "weak review: only weak skills the unit still has")
+    unit.id = "u2"
+    check(SkillStats.targets(mine, unit: unit, count: 3).isEmpty, "weak review: another unit's skills do not count")
+
+    // the weak skill comes first, and still every question comes once before any repeats
+    let pool = (0..<12).map { ReviewQuestion(id: "p\($0)", skill: $0 < 4 ? "أ" : "ب\($0)", text: "q", options: ["1", "2", "3", "4"], answer: 0, explanation: "", section: "verbal") }
+    var rng = SplitMix64(seed: 5)
+    let weak: Set<String> = [SkillStats.key("verbal", "أ")]
+    var seen: Set<String> = ["p0"], given: [String] = []
+    for i in 0..<2 {
+        let d = Bank.draw(pool, count: 5, seen: seen, weak: weak, using: &rng)
+        if i == 0 { check(Set(d.questions.prefix(3).map(\.id)) == ["p1", "p2", "p3"] && d.questions.count == 5, "weak review: the bank's unseen weak questions first, then others") }
+        given += d.questions.map(\.id)
+        seen = d.seen
+    }
+    check(Set(given).count == 10 && !given.contains("p0"), "weak review: no question repeats before the round ends")
+    let end = Bank.draw(pool, count: 5, seen: seen, weak: weak, using: &rng)
+    check(Set(end.questions.map(\.id)).count == 5 && end.questions.contains { !given.contains($0.id) && $0.id != "p0" } && end.seen.count == 5,
+          "weak review: the last unseen question still comes before the new round")
 }
 
 let sampleBank = """
@@ -175,7 +233,7 @@ func bankCheck(_ folder: String) {
 }
 
 let args = CommandLine.arguments
-if args.contains("--review-selftest") { reviewSelftest() }
+if args.contains("--review-selftest") { reviewSelftest(); skillStatsSelftest() }
 if args.contains("--bank-selftest") { bankSelftest() }
 if let i = args.firstIndex(of: "--bank-check"), i + 1 < args.count { bankCheck(args[i + 1]) }
 if args.count < 2 {

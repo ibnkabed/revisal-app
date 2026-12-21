@@ -36,6 +36,7 @@ targets:
     sources:
       - path: Revisal/Model/Models.swift
       - path: Revisal/Review/ReviewRules.swift
+      - path: Revisal/Review/SkillStats.swift
       - path: Revisal/Review/Pattern.swift
       - path: Revisal/Book/BookRules.swift
       - path: Revisal/Bank/Bank.swift

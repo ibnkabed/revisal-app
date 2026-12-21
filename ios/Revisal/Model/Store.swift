@@ -8,7 +8,8 @@ struct StoreFile: Codable {
     var sets: [ReviewSet] = []
     var bankSeen: [String: [String]] = [:]    // Bank.seenKey -> question ids seen in the current round
     var settings = Settings()
-    var explanations: [String: String] = [:]  // bank question id -> the explanation the student asked for
+    /// ReviewRules.explanationKey (question id + chosen option) -> the explanation; before 1.2 the id alone.
+    var explanations: [String: String] = [:]
 
     enum CodingKeys: String, CodingKey { case books, sets, bankSeen, settings, explanations }
 
@@ -195,10 +196,11 @@ final class Store: ObservableObject {
         save()
     }
 
-    func explanation(_ questionId: String) -> String? { db.explanations[questionId] }
+    /// An explanation by its key (ReviewRules.explanationKey), or an older one by the question's id alone.
+    func explanation(_ key: String) -> String? { db.explanations[key] }
 
-    func saveExplanation(_ questionId: String, _ text: String) {
-        db.explanations[questionId] = text
+    func saveExplanation(_ key: String, _ text: String) {
+        db.explanations[key] = text
         save()
     }
 

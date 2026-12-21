@@ -75,7 +75,8 @@ struct RunView: View {
         guard let set, !set.missed.isEmpty else { return }
         var again = set.missed
         ReviewRules.balanceKeepingFixed(&again, seed: nil)
-        let next = ReviewSet(title: set.title + " · أخطائي", source: set.source, questions: again)
+        var next = ReviewSet(title: set.title + (set.isRetry ? "" : ReviewSet.retrySuffix), source: set.source, questions: again)
+        next.unitId = set.unitId
         store.add(next)
         index = 0
         setId = next.id
@@ -129,7 +130,7 @@ struct QuestionPage: View {
                 if explain, let chosen {
                     Feedback(right: chosen == q.answer, answer: q.options[q.answer],
                              letter: optionLetters[q.answer], explanation: q.explanation)
-                    ExplainBox(question: q, track: set.source.track, unitId: set.unitId).id(q.id)
+                    ExplainBox(question: q, chosen: chosen, track: set.source.track, unitId: set.unitId).id(q.id)
                     Button {
                         next(from: i)
                     } label: {
@@ -338,18 +339,20 @@ struct AnswerRow: View {
                 Text(question.explanation).font(.callout).foregroundColor(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            ExplainBox(question: question, track: track, unitId: unitId)
+            ExplainBox(question: question, chosen: chosen, track: track, unitId: unitId)
         }
         .padding(.vertical, 4)
     }
 }
 
 /// «اشرح لي» under every question, bank or المنهج (owner, 2026-11-02): the student's own linked provider explains
-/// why the answer is right, once; the explanation is kept on the phone. A question with a figure goes to Gemini,
+/// why the answer is right, starting from the student's own choice when it was wrong, once for each choice; the
+/// explanation is kept on the phone. One saved before 1.2 (by the question alone) stays readable, with a new one a tap away. A question with a figure goes to Gemini,
 /// which sees the picture; an المنهج question sends its unit's pages as the reference. A review saved before
 /// 2026-11-02 shows the explanation it was written with instead.
 struct ExplainBox: View {
     let question: ReviewQuestion
+    let chosen: Int?
     let track: Track
     var unitId: String? = nil
     @EnvironmentObject private var store: Store
@@ -360,9 +363,18 @@ struct ExplainBox: View {
     var body: some View {
         if question.explanation.isEmpty {
             VStack(alignment: .leading, spacing: 8) {
-                if let text = store.explanation(question.id) {
-                    Label("الشرح", systemImage: "text.bubble").font(.subheadline.weight(.bold)).foregroundColor(.secondary)
+                let saved = store.explanation(ReviewRules.explanationKey(question, chosen: chosen))
+                let old = saved == nil ? store.explanation(question.id) : nil
+                if let text = saved ?? old {
+                    Label(saved == nil ? "شرح محفوظ من قبل" : "الشرح", systemImage: "text.bubble")
+                        .font(.subheadline.weight(.bold)).foregroundColor(.secondary)
                     Text(text).font(.callout).fixedSize(horizontal: false, vertical: true)
+                    if let old, ReviewRules.mentionsLetter(old) {
+                        Text("قد تشير الحروف في هذا الشرح إلى ترتيب سابق للخيارات.").font(.caption).foregroundColor(.orange)
+                    }
+                }
+                if saved != nil {
+                    EmptyView()
                 } else if asking {
                     HStack(spacing: 8) {
                         ProgressView()
@@ -370,7 +382,7 @@ struct ExplainBox: View {
                     }
                 } else {
                     Button(action: explain) {
-                        Label("اشرح لي", systemImage: "text.bubble")
+                        Label(old == nil ? "اشرح لي" : "اشرح لي من جديد", systemImage: "text.bubble")
                     }
                     .buttonStyle(.bordered)
                 }
@@ -394,7 +406,7 @@ struct ExplainBox: View {
                 let image = question.image.flatMap { BankStore.imageURL($0) }.flatMap { url in
                     (try? Data(contentsOf: url)).map { (data: $0, ext: url.pathExtension.lowercased()) }
                 }
-                let messages = ReviewRules.explainMessages(question, track: track, hasImage: image != nil,
+                let messages = ReviewRules.explainMessages(question, chosen: chosen, track: track, hasImage: image != nil,
                                                            reference: unitId.flatMap { store.unitText($0) })
                 let reply: String
                 if let image {
@@ -408,7 +420,7 @@ struct ExplainBox: View {
                     error = "لم يصل شرح. جرّب مرة أخرى."
                     return
                 }
-                store.saveExplanation(question.id, text)
+                store.saveExplanation(ReviewRules.explanationKey(question, chosen: chosen), text)
             } catch {
                 self.error = error.localizedDescription
             }

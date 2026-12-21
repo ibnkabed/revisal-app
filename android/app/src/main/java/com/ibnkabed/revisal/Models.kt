@@ -60,13 +60,15 @@ data class Book(val id: String, val name: String, val subject: String = "", val 
 }
 
 /** Where a review's questions come from, so «حدّث» can ask the same place for new ones. */
-data class ReviewSource(val track: Track, val bookId: String? = null, val unitId: String? = null, val section: String? = null, val count: Int) {
+data class ReviewSource(val track: Track, val bookId: String? = null, val unitId: String? = null, val section: String? = null, val count: Int,
+                        /** «راجع مهاراتي الضعيفة»: aim at the skills under SkillStats.PASS_PERCENT. */ val weak: Boolean = false) {
     fun json(): JSONObject = JSONObject().put("track", track.id).put("count", count).apply {
+        if (weak) put("weak", true)
         bookId?.let { put("bookId", it) }; unitId?.let { put("unitId", it) }; section?.let { put("section", it) }
     }
     companion object {
         fun from(o: JSONObject) = ReviewSource(Track.of(o.optString("track")), o.optStringOrNull("bookId"), o.optStringOrNull("unitId"),
-            o.optStringOrNull("section"), o.optInt("count", 10))
+            o.optStringOrNull("section"), o.optInt("count", 10), o.optBoolean("weak"))
     }
 }
 
@@ -75,6 +77,8 @@ data class ReviewSet(
     val questions: List<ReviewQuestion>, val choices: List<Int?> = List(questions.size) { null },
     val finishedAt: String? = null, val unitId: String? = null,
 ) {
+    /** «أعد أخطائي» of another review. */
+    val isRetry get() = title.endsWith(RETRY_SUFFIX)
     val correct get() = questions.indices.count { choices[it] == questions[it].answer }
     val percent get() = if (questions.isEmpty()) 0 else Math.round(correct * 100.0 / questions.size).toInt()
     val missed get() = questions.indices.filter { choices[it] != questions[it].answer }.map { questions[it] }
@@ -85,6 +89,7 @@ data class ReviewSet(
             finishedAt?.let { put("finishedAt", it) }; unitId?.let { put("unitId", it) }
         }
     companion object {
+        const val RETRY_SUFFIX = " · أخطائي"
         fun from(o: JSONObject): ReviewSet {
             val qs = o.getJSONArray("questions").objects().map { ReviewQuestion.from(it) }
             val ch = o.optJSONArray("choices")

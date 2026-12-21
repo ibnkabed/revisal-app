@@ -149,8 +149,9 @@ class Store(context: Context, val folder: File = File(context.filesDir, "Revisal
     fun finish(setId: String) = replaceSet(setId) { if (it.finishedAt == null) it.copy(finishedAt = stamp()) else it }
     fun deleteSet(id: String) { sets = sets.filter { it.id != id }; save() }
 
-    fun explanation(questionId: String) = explanations[questionId]
-    fun saveExplanation(questionId: String, text: String) { explanations[questionId] = text; save() }
+    /** An explanation by its key (ReviewRules.explanationKey), or one from before 1.2 by the question's id alone. */
+    fun explanation(key: String) = explanations[key]
+    fun saveExplanation(key: String, text: String) { explanations[key] = text; save() }
 
     // banks and settings
 

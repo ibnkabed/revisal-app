@@ -10,6 +10,7 @@ import kotlinx.coroutines.withContext
  * provider's review -> balanced letters); a bank review is drawn on the phone with no provider.
  */
 object ReviewMaker {
+    private const val WEAK_TITLE = " · مهاراتي الضعيفة"
     @Volatile private var running = false
 
     suspend fun make(source: ReviewSource, store: Store, ai: Ai, banks: BankStore, progress: (String) -> Unit): ReviewSet {
@@ -31,10 +32,12 @@ object ReviewMaker {
         val file = banks.bank(src.track) ?: throw ReviewError("بنك أسئلة ${src.track.title} يُجهَّز، ويصل في تحديث قادم للتطبيق")
         val pool = Bank.pool(file, src.section)
         if (pool.isEmpty()) throw ReviewError("لا أسئلة في هذا القسم بعد")
-        val (drawn, seen) = Bank.draw(pool, src.count, store.bankSeen(src.track))
+        val weak = if (src.weak) SkillStats.of(store.history(src.track)).filter { it.weak }.map { it.id }.toSet() else emptySet()
+        if (src.weak && weak.isEmpty()) throw ReviewError("لا مهارة عندك دون ${SkillStats.PASS_PERCENT}٪ الآن")
+        val (drawn, seen) = Bank.draw(pool, src.count, store.bankSeen(src.track), weak)
         store.setBankSeen(src.track, seen)
         val name = file.sections.firstOrNull { it.id == src.section }?.name
-        val set = ReviewSet(title = src.track.title + (name?.let { " · $it" } ?: ""), source = src, questions = ReviewRules.balanceKeepingFixed(drawn))
+        val set = ReviewSet(title = src.track.title + (if (src.weak) WEAK_TITLE else name?.let { " · $it" } ?: ""), source = src, questions = ReviewRules.balanceKeepingFixed(drawn))
         store.add(set)
         return set
     }
@@ -56,7 +59,9 @@ object ReviewMaker {
             store.recordUnit(book.id, unit)
         }
 
-        val targets = ReviewRules.targets(unit.skills, unit.asked, src.count)
+        val targets = if (src.weak) SkillStats.targets(SkillStats.of(store.history(Track.CURRICULUM, book.id)), unit, src.count)
+            else ReviewRules.targets(unit.skills, unit.asked, src.count)
+        if (targets.isEmpty()) throw ReviewError("لا مهارة دون ${SkillStats.PASS_PERCENT}٪ في هذه الوحدة الآن")
         val used = mutableListOf<String>()
         var items = listOf<ReviewQuestion>()
         for (round in 0 until 3) {

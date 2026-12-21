@@ -40,6 +40,8 @@ enum ReviewMaker {
         }
     }
 
+    private static let weakTitle = " · مهاراتي الضعيفة"
+
     // MARK: question banks
 
     @MainActor
@@ -49,12 +51,14 @@ enum ReviewMaker {
         }
         let pool = Bank.pool(file, section: src.section)
         if pool.isEmpty { throw ReviewError("لا أسئلة في هذا القسم بعد") }
-        let drawn = Bank.draw(pool, count: src.count, seen: store.bankSeen(src.track))
+        let weak = src.weak == true ? Set(SkillStats.of(store.history(src.track)).filter(\.weak).map(\.id)) : []
+        if src.weak == true && weak.isEmpty { throw ReviewError("لا مهارة عندك دون \(SkillStats.passPercent)٪ الآن") }
+        let drawn = Bank.draw(pool, count: src.count, seen: store.bankSeen(src.track), weak: weak)
         store.setBankSeen(src.track, drawn.seen)
         let sectionName = file.sections.first { $0.id == src.section }?.name
         var questions = drawn.questions
         ReviewRules.balanceKeepingFixed(&questions, seed: nil)
-        let set = ReviewSet(title: src.track.title + (sectionName.map { " · \($0)" } ?? ""), source: src,
+        let set = ReviewSet(title: src.track.title + (src.weak == true ? weakTitle : sectionName.map { " · \($0)" } ?? ""), source: src,
                             questions: questions)
         store.add(set)
         return set
@@ -87,7 +91,10 @@ enum ReviewMaker {
             store.recordUnit(book.id, unit)
         }
 
-        let targets = ReviewRules.targets(skills: unit.skills, asked: unit.asked, count: src.count)
+        let targets = src.weak == true
+            ? SkillStats.targets(SkillStats.of(store.history(.curriculum, bookId: book.id)), unit: unit, count: src.count)
+            : ReviewRules.targets(skills: unit.skills, asked: unit.asked, count: src.count)
+        if targets.isEmpty { throw ReviewError("لا مهارة دون \(SkillStats.passPercent)٪ في هذه الوحدة الآن") }
         var used: [String] = []
         var items: [ReviewQuestion] = []
         for round in 0..<3 {
@@ -126,7 +133,7 @@ enum ReviewMaker {
         if items.isEmpty { throw ReviewError("لم يُكتب أي سؤال صالح. جرّب مرة أخرى أو مزوّدًا آخر.") }
         ReviewRules.balance(&items, seed: nil)
         store.recordUnit(book.id, ReviewRules.record(items, in: unit))
-        var set = ReviewSet(title: book.name + " · " + unit.name, source: src, questions: items)
+        var set = ReviewSet(title: book.name + " · " + unit.name + (src.weak == true ? weakTitle : ""), source: src, questions: items)
         set.unitId = unit.id
         store.add(set)
         return set

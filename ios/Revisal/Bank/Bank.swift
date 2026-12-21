@@ -86,27 +86,36 @@ enum Bank {
     /// `count` questions of the pool and the ids seen afterwards. Unseen questions come first; when fewer
     /// are left than asked, the pool starts a new round (its ids leave `seen`) and the rest come from it,
     /// never twice in one review. Within the draw, skills take turns, so ten questions cover ten skills
-    /// when the pool has them.
+    /// when the pool has them. `weak` (SkillStats.key of section and skill) come first among the unseen, for
+    /// «راجع مهاراتي الضعيفة»: they change the order only, never the round.
     static func draw<G: RandomNumberGenerator>(_ pool: [ReviewQuestion], count: Int, seen: Set<String>,
+                                               weak: Set<String> = [],
                                                using rng: inout G) -> (questions: [ReviewQuestion], seen: Set<String>) {
         guard !pool.isEmpty, count > 0 else { return ([], seen) }
         var seen = seen
         var picked: [ReviewQuestion] = []
+        func take(_ list: [ReviewQuestion], _ n: Int) -> [ReviewQuestion] {
+            if weak.isEmpty { return spread(list, count: n, using: &rng) }
+            let isWeak = { (q: ReviewQuestion) in weak.contains(SkillStats.key(q.section ?? "", q.skill)) }
+            let first = spread(list.filter(isWeak), count: n, using: &rng)
+            return first + spread(list.filter { !isWeak($0) }, count: n - first.count, using: &rng)
+        }
         var fresh = pool.filter { !seen.contains($0.id) }
         if fresh.count < count {
-            picked = spread(fresh, count: fresh.count, using: &rng)
+            picked = take(fresh, fresh.count)
             for q in pool { seen.remove(q.id) }
             let taken = Set(picked.map(\.id))
             fresh = pool.filter { !taken.contains($0.id) }
         }
-        picked += spread(fresh, count: min(count - picked.count, fresh.count), using: &rng)
+        picked += take(fresh, min(count - picked.count, fresh.count))
         for q in picked { seen.insert(q.id) }
         return (picked, seen)
     }
 
-    static func draw(_ pool: [ReviewQuestion], count: Int, seen: Set<String>) -> (questions: [ReviewQuestion], seen: Set<String>) {
+    static func draw(_ pool: [ReviewQuestion], count: Int, seen: Set<String>,
+                     weak: Set<String> = []) -> (questions: [ReviewQuestion], seen: Set<String>) {
         var rng = SystemRandomNumberGenerator()
-        return draw(pool, count: count, seen: seen, using: &rng)
+        return draw(pool, count: count, seen: seen, weak: weak, using: &rng)
     }
 
     /// `count` of the questions, skills taking turns in a random order, each skill's questions shuffled.

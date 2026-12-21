@@ -37,6 +37,7 @@ struct RootView: View {
             SettingsView()
                 .tabItem { Label("الإعدادات", systemImage: "gearshape") }.tag(3)
         }
+        .fullScreenCover(isPresented: .constant(Demo.screen == "skills")) { NavigationStack { MySkillsView(track: .qudurat) } }
         .fullScreenCover(item: $demoSet) { open in RunView(setId: open.id) }
     }
 }

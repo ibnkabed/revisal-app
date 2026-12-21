@@ -130,6 +130,7 @@ struct ReviewSource: Codable, Hashable {
     var unitId: String?           // curriculum; nil = a random unit of the book each time
     var section: String?          // question bank; nil = every section
     var count: Int
+    var weak: Bool? = nil         // «راجع مهاراتي الضعيفة»: aim at the skills under SkillStats.passPercent
 }
 
 /// One review: its questions, the student's choices, and when it was finished.
@@ -154,6 +155,10 @@ struct ReviewSet: Codable, Identifiable, Hashable {
     var correct: Int {
         zip(questions, choices).filter { $0.1 == $0.0.answer }.count
     }
+
+    /// «أعد أخطائي» of another review.
+    static let retrySuffix = " · أخطائي"
+    var isRetry: Bool { title.hasSuffix(Self.retrySuffix) }
 
     var answered: Int { choices.compactMap { $0 }.count }
 

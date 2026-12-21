@@ -38,11 +38,14 @@ import java.io.File
 @FixMethodOrder(MethodSorters.NAME_ASCENDING)
 class AppUiTest {
     @get:Rule val rule = createEmptyComposeRule()
+    private lateinit var fake: FakeAi
     private lateinit var scenario: ActivityScenario<MainActivity>
     private val ctx get() = InstrumentationRegistry.getInstrumentation().targetContext
 
     /** Answers like a provider would, from the prompt it gets. */
     class FakeAi : Ai {
+        var lastExplain = ""
+        private var written = 0
         override val linked = listOf(LinkedProvider("gemini", "test-model", stamp()))
         override suspend fun chat(messages: List<Pair<String, String>>, jsonMode: Boolean, exclude: Set<String>, temperature: Double): Pair<String, String> {
             val system = messages.first().second
@@ -50,10 +53,11 @@ class AppUiTest {
             val reply = when {
                 "تستخرج أقسامه" in system -> JSONObject().put("skills", JSONArray(listOf("Photosynthesis", "Plant cells", "Water cycle"))).toString()
                 "مراجع أسئلة" in system -> "{\"bad\":[]}"
-                "اشرح للطالب" in system -> "**Because** the text says so: plants make food from light, water and carbon dioxide."
+                "اشرح للطالب" in system -> { lastExplain = system + user; "**Because** the text says so: plants make food from light, water and carbon dioxide." }
                 else -> {
                     val targets = Regex("(?m)^\\d+\\. (.+)$").findAll(user).map { it.groupValues[1] }.toList()
-                    JSONObject().put("questions", JSONArray(targets.mapIndexed { i, s ->
+                    JSONObject().put("questions", JSONArray(targets.map { s ->
+                        val i = written++     // a running number: no question is written twice
                         JSONObject().put("skill", s).put("text", "Question ${i + 1} about $s: what do plants need to make food?")
                             .put("options", JSONArray(listOf("Light ${i + 1}", "Sand ${i + 1}", "Salt ${i + 1}", "Iron ${i + 1}"))).put("answer", 0)
                     })).toString()
@@ -67,6 +71,7 @@ class AppUiTest {
     @Before fun open() {
         val app = ctx.applicationContext as RevisalApp
         app.state = AppState(Store(ctx), FakeAi(), BankStore(ctx))
+        fake = app.state.ai as FakeAi
         scenario = ActivityScenario.launch(MainActivity::class.java)
     }
 
@@ -95,6 +100,8 @@ class AppUiTest {
         node.performClick()
         rule.waitForIdle()
     }
+
+    private fun tapOption(k: Int) = rule.onAllNodes(hasTestTag("option-" + optionLetters[k])).onFirst().performScrollTo().performClick()
 
     /** Answers every question of the open review: the first option each time, then «التالي» or «النتيجة». */
     private fun answerAll(prefix: String) {
@@ -139,7 +146,21 @@ class AppUiTest {
         answerAll("09-qudurat")
         waitFor("٪"); shot("10-qudurat-result")
         tap("إغلاق")
-        waitFor("المراجعات السابقة"); shot("11-qudurat-history")
+        val store = (ctx.applicationContext as RevisalApp).state.store
+        val weak = SkillStats.of(store.history(Track.QUDURAT)).filter { it.weak }.map { it.id }.toSet()
+        val seen = store.bankSeen(Track.QUDURAT)
+        tap("مهاراتي"); waitFor("مبني على"); shot("11-qudurat-skills")
+        if (weak.isNotEmpty()) {
+            tap("راجع مهاراتي الضعيفة")
+            rule.waitUntil(15_000) { rule.onAllNodes(hasTestTag("option-أ")).fetchSemanticsNodes().isNotEmpty() }
+            val set = store.history(Track.QUDURAT).first { it.source.weak }
+            assertTrue("weak skills only", set.questions.all { SkillStats.key(it.section ?: "", it.skill) in weak })
+            assertTrue("no question repeats", set.questions.none { it.id in seen })
+            tap("إغلاق")
+        }
+        tap("رجوع")
+        waitFor("تقدّمك في البنك")
+        rule.onAllNodes(hasScrollAction()).onFirst().performScrollToNode(hasText("المراجعات السابقة")); shot("11b-qudurat-history")
     }
 
     @Test fun test3_Curriculum() {
@@ -166,9 +187,14 @@ class AppUiTest {
         tap("ابدأ المراجعة")
         rule.waitUntil(30_000) { rule.onAllNodes(hasTestTag("option-أ")).fetchSemanticsNodes().isNotEmpty() }
         shot("14-curriculum-question")
-        rule.onAllNodes(hasTestTag("option-أ")).onFirst().performClick()
+        // a wrong choice: the explanation is asked about it, by the options' text and never by a letter
+        val first = store.history(Track.CURRICULUM).first().questions.first()
+        val wrong = (first.answer + 1) % 4
+        tapOption(wrong)
         tap("اشرح لي")
         waitFor("plants make food"); shot("15-explained")
+        assertTrue("اختيار الطالب، وهو خطأ: ${first.options[wrong]}" in fake.lastExplain && !ReviewRules.mentionsLetter(fake.lastExplain))
+        assertTrue(store.explanation(ReviewRules.explanationKey(first, wrong)) != null && store.explanation(ReviewRules.explanationKey(first, null)) == null)
         tap("التالي")
         answerAll("16-curriculum")
         waitFor("٪"); shot("17-curriculum-result")
@@ -176,6 +202,17 @@ class AppUiTest {
         assertEquals(10, set.questions.size)
         assertTrue("skills recorded", store.sortedBooks.first().units.first().skills.size == 3)
         tap("إغلاق")
+        waitFor("الوحدات")          // back in the book, not in the list
+        tap("مهاراتي"); waitFor("مبني على"); shot("17b-curriculum-skills")
+        val unit = store.sortedBooks.first().units.first()
+        val targets = SkillStats.targets(SkillStats.of(store.history(Track.CURRICULUM)), unit, 10).toSet()
+        assertTrue("some skill is weak", targets.isNotEmpty())
+        tap("راجع مهاراتي الضعيفة")
+        rule.waitUntil(30_000) { rule.onAllNodes(hasTestTag("option-أ")).fetchSemanticsNodes().isNotEmpty() }
+        assertTrue("only the weak skills are written", store.history(Track.CURRICULUM).first { it.source.weak }.questions.all { it.skill in targets })
+        tap("إغلاق")
+        tap("رجوع")
+        InstrumentationRegistry.getInstrumentation().runOnMainSync { (ctx.applicationContext as RevisalApp).state.bookId = null }
     }
 
     @Test fun test4_Settings() {

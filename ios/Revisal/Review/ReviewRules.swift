@@ -338,26 +338,43 @@ enum ReviewRules {
 /// A question explained on the student's request (owner, 2026-11-02), in the banks and in المنهج alike: no
 /// question carries an explanation, so a «اشرح لي» button asks the student's own linked provider, giving it the
 /// right answer to justify rather than solve from scratch, and for المنهج the unit's pages as the reference.
-/// The reply is kept on the phone by question id.
+/// When the student chose a wrong option the explanation starts from it. The reply is kept on the phone by the
+/// question's id and the chosen option's text: «أعد أخطائي» reorders the options and keeps the id, so options are
+/// named by their text everywhere, never by a letter.
 extension ReviewRules {
     static let maxExplanation = 900
 
     static let maxReference = 20000
 
-    static func explainMessages(_ q: ReviewQuestion, track: Track, hasImage: Bool,
+    /// Where the explanation of this choice is kept; no choice counts as the right one.
+    static func explanationKey(_ q: ReviewQuestion, chosen: Int?) -> String {
+        let k = chosen ?? q.answer
+        return q.id + "|" + (q.options.indices.contains(k) ? q.options[k] : "")
+    }
+
+    /// Whether an explanation names an option by its letter («الخيار ب»، «ب)»): one saved before 1.2 may then
+    /// point to another option, because the order has changed since.
+    static func mentionsLetter(_ text: String) -> Bool {
+        Pattern.firstMatch(#"(?:الخيار|البديل|الإجابة|الاختيار)\s*[(«"]?\s*[أابجد](?![\p{L}\p{M}\p{N}])|(?<![\p{L}\p{M}\p{N}])[أبجد]\s?\)"#, in: text) != nil
+    }
+
+    static func explainMessages(_ q: ReviewQuestion, chosen: Int?, track: Track, hasImage: Bool,
                                 reference: String? = nil) -> [[String: String]] {
         let exam = track == .qudurat ? "اختبار القدرات العامة" : (track == .tahsili ? "الاختبار التحصيلي" : "مراجعة المنهج")
+        let wrong = chosen.flatMap { $0 != q.answer && q.options.indices.contains($0) ? q.options[$0] : nil }
+        let start = wrong == nil ? "لماذا هذه الإجابة صحيحة: "
+            : "خطأه، ابدأ باختياره: لماذا يبدو صحيحًا، وأين يخطئ بالضبط. ثم بيّن لماذا الإجابة المعتمدة صحيحة: "
+        let end = wrong == nil ? "، ثم لماذا أقرب بديل خاطئ خطأ. " : ". "
         let system = "أنت معلم سعودي خبير في \(exam). يُعطى لك سؤال «اختر الإجابة الصحيحة» وبدائله الأربعة والإجابة الصحيحة "
-            + "المعتمدة. اشرح للطالب بالعربية الفصحى المبسطة لماذا هذه الإجابة صحيحة: خطوات الحل باختصار في المسائل، "
-            + "والمعنى أو العلاقة في الأسئلة اللفظية، ثم لماذا أقرب بديل خاطئ خطأ. لا تغيّر الإجابة المعتمدة ولا تشكك فيها. "
+            + "المعتمدة. اشرح للطالب بالعربية الفصحى المبسطة \(start)خطوات الحل باختصار في المسائل، "
+            + "والمعنى أو العلاقة في الأسئلة اللفظية\(end)لا تغيّر الإجابة المعتمدة ولا تشكك فيها. "
+            + "اذكر أي بديل بنصه، ولا تشر إليه بحرف أو رقم أو ترتيب، لأن ترتيب البدائل يتغير. "
             + "نص عادي بلا عناوين ولا رموز Markdown، في \(maxExplanation / 2) حرف تقريبًا ولا يتجاوز \(maxExplanation)."
         var user = (q.skill.isEmpty ? "" : "المهارة: \(q.skill)\n") + "السؤال: \(q.text)\n"
         if hasImage { user += "(مع السؤال شكل في الصورة المرفقة)\n" }
-        let letters = ["أ", "ب", "ج", "د"]
-        for (k, o) in q.options.enumerated() where k < letters.count { user += "\(letters[k])) \(o)\n" }
-        if q.answer >= 0 && q.answer < min(q.options.count, letters.count) {
-            user += "الإجابة الصحيحة: \(letters[q.answer])) \(q.options[q.answer])"
-        }
+        user += "البدائل:\n" + q.options.map { "- \($0)\n" }.joined()
+        if q.options.indices.contains(q.answer) { user += "الإجابة الصحيحة: \(q.options[q.answer])" }
+        if let wrong { user += "\nاختيار الطالب، وهو خطأ: \(wrong)" }
         if let reference, !reference.isEmpty {
             // A summary is often bare points with no explanation (owner, 2026-11-02): the text is the reference,
             // and the model explains from its own knowledge of the subject where the text is too brief.

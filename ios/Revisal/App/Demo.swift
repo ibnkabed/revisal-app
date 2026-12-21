@@ -1,7 +1,7 @@
 import Foundation
 
 /// Screenshot mode for the README (2026-11-02): `-demo <screen>` opens the app on sample data in a folder of
-/// its own, never the student's. Screens: curricula, bank, question, answered, result, settings. The CI job
+/// its own, never the student's. Screens: curricula, bank, question, answered, result, skills, settings. The CI job
 /// `screenshots.yml` launches each one in the simulator and saves the screen.
 enum Demo {
     static let screen: String? = {
@@ -67,7 +67,7 @@ enum Demo {
             s.id = "demo-physics"
             s.choices[0] = (first.answer + 1) % 4
             sets.append(s)
-            db.explanations[first.id] = "الإجابة الصحيحة «\(first.options[first.answer])»: "
+            db.explanations[ReviewRules.explanationKey(first, chosen: s.choices[0])] = "الإجابة الصحيحة «\(first.options[first.answer])»: "
                 + "هذا ما يعطيه القانون مباشرة عند التعويض بالقيم المعطاة في السؤال، أما الخيار الذي اخترته فينتج عن "
                 + "الخلط بين الكميتين، فتأكد من وحدة كل منهما قبل التعويض."
         }
@@ -78,6 +78,18 @@ enum Demo {
             for (i, q) in verbal.enumerated() { s.choices[i] = [1, 4, 7].contains(i) ? (q.answer + 1) % 4 : q.answer }
             s.finishedAt = Stamp.now()
             sets.append(s)
+        }
+        if screen == "skills" {
+            // three reviews over six skills, the newer ones better
+            let names = Dictionary(grouping: qudurat, by: { SkillStats.key($0.section ?? "", $0.skill) }).filter { $0.value.count >= 9 }.keys.sorted()
+            let picked = names.filter { $0.hasPrefix("verbal") }.prefix(3) + names.filter { $0.hasPrefix("quant") }.prefix(3)
+            for round in 0..<3 {
+                let qs = picked.flatMap { name in qudurat.filter { SkillStats.key($0.section ?? "", $0.skill) == name }.dropFirst(round * 3).prefix(3) }
+                var s = ReviewSet(title: "القدرات", source: ReviewSource(track: .qudurat, count: 10), questions: qs)
+                for (i, q) in qs.enumerated() { s.choices[i] = (i * 5 + 2) % 7 < 2 + round * 2 - (i / 3) % 2 ? q.answer : (q.answer + 1) % 4 }
+                s.finishedAt = Stamp.string(Date().addingTimeInterval(Double(round - 3) * 86400))
+                sets.append(s)
+            }
         }
         db.sets = sets
         db.bankSeen[Bank.seenKey(.qudurat)] = Array(qudurat.prefix(qudurat.count / 3).map(\.id))
