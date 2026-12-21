@@ -5,6 +5,7 @@ import android.graphics.Paint
 import android.graphics.pdf.PdfDocument
 import android.net.Uri
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.hasTestTag
@@ -158,7 +159,7 @@ class AppUiTest {
             assertTrue("no question repeats", set.questions.none { it.id in seen })
             tap("إغلاق")
         }
-        tap("رجوع")
+        rule.onNode(hasContentDescription("رجوع")).performClick()
         waitFor("تقدّمك في البنك")
         rule.onAllNodes(hasScrollAction()).onFirst().performScrollToNode(hasText("المراجعات السابقة")); shot("11b-qudurat-history")
     }
@@ -211,7 +212,7 @@ class AppUiTest {
         rule.waitUntil(30_000) { rule.onAllNodes(hasTestTag("option-أ")).fetchSemanticsNodes().isNotEmpty() }
         assertTrue("only the weak skills are written", store.history(Track.CURRICULUM).first { it.source.weak }.questions.all { it.skill in targets })
         tap("إغلاق")
-        tap("رجوع")
+        rule.onNode(hasContentDescription("رجوع")).performClick()
         InstrumentationRegistry.getInstrumentation().runOnMainSync { (ctx.applicationContext as RevisalApp).state.bookId = null }
     }
 

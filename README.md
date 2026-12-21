@@ -24,9 +24,9 @@
 | --- | --- | --- |
 | <img src="docs/screenshots/bank.png" width="240"> | <img src="docs/screenshots/question.png" width="240"> | <img src="docs/screenshots/answered.png" width="240"> |
 
-| النتيجة حسب المهارة | المنهج والملخصات | مزودو الذكاء الاصطناعي |
-| --- | --- | --- |
-| <img src="docs/screenshots/result.png" width="240"> | <img src="docs/screenshots/curricula.png" width="240"> | <img src="docs/screenshots/settings.png" width="240"> |
+| النتيجة حسب المهارة | مهاراتي | المنهج والملخصات | مزودو الذكاء الاصطناعي |
+| --- | --- | --- | --- |
+| <img src="docs/screenshots/result.png" width="180"> | <img src="docs/screenshots/skills.png" width="180"> | <img src="docs/screenshots/curricula.png" width="180"> | <img src="docs/screenshots/settings.png" width="180"> |
 
 ## الوضع الداكن
 
