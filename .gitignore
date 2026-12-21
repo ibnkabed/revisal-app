@@ -33,3 +33,4 @@ Thumbs.db
 
 # store materials, local only
 android/store/
+/cloud-artifacts/
