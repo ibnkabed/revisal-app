@@ -1,6 +1,20 @@
 # Revisal
 
-**[⬇️ للآيفون (Revisal-unsigned.ipa)](https://github.com/ibnkabed/revisal-app/releases/latest/download/Revisal-unsigned.ipa)** · **[📲 للأندرويد من AppGallery](https://appgallery.huawei.com/app/C120071567)** · [Revisal.apk](https://github.com/ibnkabed/revisal-app/releases/latest/download/Revisal.apk) · [دليل الاستخدام](دليل-الاستخدام.md) · [كل الإصدارات](https://github.com/ibnkabed/revisal-app/releases)
+**تطبيق مجاني للطالب على الآيفون والأندرويد: يراجع دروسه ويستعد للقدرات والتحصيلي بأسئلة «اختر الإجابة الصحيحة».**
+
+[![شاهد المقطع التوضيحي لتطبيق Revisal](docs/video/demo.gif)](https://youtu.be/hD-Tv-LuSQI)
+
+**[شاهد المقطع كاملًا على YouTube](https://youtu.be/hD-Tv-LuSQI)**
+
+<p align="center">
+  <a href="https://appgallery.huawei.com/app/C120071567"><img src="https://img.shields.io/badge/Android-HUAWEI%20AppGallery-C7000B?style=for-the-badge&logo=huawei&logoColor=white" alt="التنزيل من HUAWEI AppGallery"></a>
+  &nbsp;
+  <a href="https://github.com/ibnkabed/revisal-app/releases/latest/download/Revisal.apk"><img src="https://img.shields.io/badge/Android-Revisal.apk-2e7d32?style=for-the-badge&logo=android&logoColor=white" alt="تنزيل Revisal.apk"></a>
+  &nbsp;
+  <a href="#التثبيت"><img src="https://img.shields.io/badge/iPhone-Downloadal-111111?style=for-the-badge&logo=apple&logoColor=white" alt="التثبيت على الآيفون"></a>
+</p>
+
+[دليل الاستخدام](دليل-الاستخدام.md) · [كل الإصدارات](https://github.com/ibnkabed/revisal-app/releases)
 
 تطبيق مجاني ومفتوح المصدر للآيفون والأندرويد يساعد الطالب على مراجعة ما ذاكره، في المواد الدراسية وفي اختبارات قياس (القدرات والتحصيلي)، بأسئلة «اختر الإجابة الصحيحة» من أربعة خيارات. وكل الحل على الجوال نفسه: لا طباعة ولا أوراق.
 
@@ -11,12 +25,6 @@
 - **«راجع مهاراتي الضعيفة»:** في البنكين أسئلة لم تمر على الطالب من مهاراته الضعيفة أولًا، وفي المنهج أسئلة جديدة تُكتب عليها.
 - **النتيجة:** الدرجة، والدرجة حسب المهارة، وكل سؤال بإجابة الطالب والإجابة الصحيحة، وزر «أعد أخطائي».
 - **الخصوصية:** كل البيانات في الجوال وحده، والمفاتيح محفوظة مشفّرة في الجوال (Keychain في الآيفون، وAndroid Keystore في الأندرويد)، والجوال يتصل بمزوّد الذكاء الاصطناعي مباشرة.
-
-## مقطع توضيحي
-
-[![شاهد المقطع التوضيحي لتطبيق Revisal](docs/video/demo.gif)](https://youtu.be/hD-Tv-LuSQI)
-
-**[شاهد المقطع كاملًا على YouTube](https://youtu.be/hD-Tv-LuSQI)**
 
 ## صور من التطبيق
 
