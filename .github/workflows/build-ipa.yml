@@ -23,6 +23,10 @@ jobs:
       - name: Check out source
         uses: actions/checkout@v6
 
+      - name: Number this build (CFBundleVersion = Info.plist base + minutes since 2026)
+        # Never lowered, never reused, whichever service or workflow builds it. The visible version is raised by hand.
+        run: python3 ci/version_guard.py number ios/Revisal/Info.plist
+
       - name: Install XcodeGen
         run: brew install xcodegen
 
@@ -79,6 +83,7 @@ jobs:
           test -f "$app_path/bank/qudurat.json"
           mkdir -p artifact/Payload
           ditto "$app_path" "artifact/Payload/Revisal.app"
+          python3 ci/version_guard.py verify "artifact/Payload/Revisal.app/Info.plist" iPhone
           cd artifact
           /usr/bin/zip -qry Revisal-unsigned.ipa Payload
           shasum -a 256 Revisal-unsigned.ipa > Revisal-unsigned.ipa.sha256
@@ -102,6 +107,13 @@ jobs:
       contents: write
 
     steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Check the tag against the versions and the last Release
+        run: python3 ci/version_guard.py release "${{ github.ref_name }}"
+
       - name: Download IPA artifact
         uses: actions/download-artifact@v4
         with:
@@ -111,6 +123,7 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
+          overwrite_files: false      # a published file is never replaced
           files: |
             artifact/Revisal-unsigned.ipa
             artifact/Revisal-unsigned.ipa.sha256
