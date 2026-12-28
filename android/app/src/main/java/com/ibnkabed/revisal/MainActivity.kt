@@ -109,9 +109,16 @@ fun AppState.addBook(context: android.content.Context, uri: Uri, name: String) {
     }
 }
 
-/** Marks a screen as the one on show, so a review finished there opens at once. */
+/** Marks a screen as the one on show, so a review finished there opens at once; a finished line or an error, once seen,
+ *  goes when the student leaves. */
 @Composable
-fun OnScreen(app: AppState, place: String) = DisposableEffect(place) { app.shown += place; onDispose { app.shown -= place } }
+fun OnScreen(app: AppState, place: String) = DisposableEffect(place) {
+    app.shown += place
+    onDispose {
+        app.shown -= place
+        app.writing(place).let { if (!it.running) { it.lines = emptyList(); it.error = null } }
+    }
+}
 
 @Composable
 fun Confirm(title: String, action: String, cancel: () -> Unit, go: () -> Unit) = AlertDialog(onDismissRequest = cancel, title = { Text(title) },
