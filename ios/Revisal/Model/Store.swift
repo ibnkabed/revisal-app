@@ -85,6 +85,7 @@ final class Store: ObservableObject {
         if file == nil { saved = (try? fm.moveItem(at: url, to: kept)) != nil } else { saved = (try? fm.copyItem(at: url, to: kept)) != nil }
         notice = "ملف بياناتك تالف" + (file == nil ? "، فبدأ التطبيق ببيانات فارغة." : " في جزء منه، فلم يُقرأ ذلك الجزء.")
             + (saved ? " وبقيت نسخة من الملف التالف في الجوال." : "") + " إن كانت عندك نسخة احتياطية فاستعدها من «الإعدادات»."
+        if file != nil && saved { save() }       // told once
     }
 
     private func save() {

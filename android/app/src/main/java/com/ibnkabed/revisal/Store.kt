@@ -74,6 +74,7 @@ class Store(context: Context, val folder: File = File(context.filesDir, "Revisal
             val saved = if (read == null) f.renameTo(kept) else runCatching { f.copyTo(kept) }.isSuccess
             notice = "ملف بياناتك تالف" + (if (read == null) "، فبدأ التطبيق ببيانات فارغة." else " في جزء منه، فلم يُقرأ ذلك الجزء.") +
                 (if (saved) " وبقيت نسخة من الملف التالف في الجوال." else "") + " إن كانت عندك نسخة احتياطية فاستعدها من «الإعدادات»."
+            if (read != null && saved) save()      // told once
         }
         version++
     }
@@ -284,8 +285,7 @@ class Store(context: Context, val folder: File = File(context.filesDir, "Revisal
             try {
                 unpack(context, uri)
                 val o = runCatching { JSONObject(File(staging, "store.json").readText()) }.getOrNull()
-                val list = o?.optJSONArray("books") ?: throw ReviewError("هذا الملف ليس نسخة احتياطية من Revisal")
-                if (runCatching { list.objects().forEach { Book.from(it) } }.isFailure) throw ReviewError("النسخة الاحتياطية تالفة، وبقيت بياناتك كما كانت")
+                if (o?.optJSONArray("books") == null) throw ReviewError("هذا الملف ليس نسخة احتياطية من Revisal")
             } catch (e: ReviewError) { staging.deleteRecursively(); throw e }
             catch (e: Exception) { staging.deleteRecursively(); throw ReviewError("تعذّرت استعادة النسخة الاحتياطية، وبقيت بياناتك كما كانت") }
         }
