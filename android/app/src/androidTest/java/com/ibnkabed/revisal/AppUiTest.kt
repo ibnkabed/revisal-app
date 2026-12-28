@@ -305,6 +305,8 @@ class AppUiTest {
 
         // deleting asks first
         InstrumentationRegistry.getInstrumentation().runOnMainSync { app.bookId = book.id }
+        rule.waitForIdle()
+        rule.onAllNodes(hasScrollAction()).onFirst().performScrollToNode(hasContentDescription("احذف الكتاب"))     // still open, scrolled down
         rule.onNode(hasContentDescription("احذف الكتاب")).performClick(); shot("24-delete-book")
         assertNotNull(store.book(book.id))
         tap("احذف الكتاب")
