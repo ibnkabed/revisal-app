@@ -20,6 +20,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import org.json.JSONArray
 import org.json.JSONObject
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -74,9 +75,12 @@ class AppUiTest {
         /** The pages Gemini was asked to read, and what they weighed. */
         var pagesRead = 0
         var biggestCall = 0
+        /** Holds the reply until the test opens it. */
+        var gate: CompletableDeferred<Unit>? = null
         override suspend fun gemini(files: List<ByteArray>, mime: String, prompt: String, missing: String): String {
             if (prompt != ReviewRules.TRANSCRIBE_PROMPT) return "The figure shows the answer."
             pagesRead += files.size
+            gate?.await()
             biggestCall = maxOf(biggestCall, files.sumOf { it.size })
             return files.joinToString("\n") { ReviewRules.PAGE_MARK + "\nA page read from its image: plants make their food by photosynthesis, using light, water and the air around them, and store it as sugar and starch." }
         }
@@ -120,8 +124,8 @@ class AppUiTest {
     /** Answers every question of the open review: the first option each time, then «التالي» or «النتيجة». */
     private fun answerAll(prefix: String) {
         var n = 0
-        while (rule.onAllNodes(hasText("من", substring = true) and hasText("٪", substring = true)).fetchSemanticsNodes().isEmpty() &&
-            rule.onAllNodes(hasTestTag("option-أ")).fetchSemanticsNodes().isNotEmpty() && n < 12) {
+        // the result has no options; its text is no sign of it, since a question of the bank may hold «من» and «٪» too
+        while (rule.onAllNodes(hasTestTag("option-أ")).fetchSemanticsNodes().isNotEmpty() && n < 12) {
             rule.onAllNodes(hasTestTag("option-أ")).onFirst().performScrollTo().performClick()
             rule.waitForIdle()
             if (n == 0) shot("$prefix-question-answered")
@@ -264,8 +268,12 @@ class AppUiTest {
         assertEquals(120 to 131, unit.pageFrom to unit.pageTo)
 
         // the review goes on when the student leaves the book
+        val gate = CompletableDeferred<Unit>().also { fake.gate = it }
         tap("ابدأ المراجعة")
+        waitFor("يقرأ Gemini الصفحات المصوّرة: 121–122، 124–125"); shot("22b-reading")
         rule.onNode(hasContentDescription("رجوع")).performClick()
+        rule.waitForIdle()
+        gate.complete(Unit)
         timed("first review") { rule.waitUntil(300_000) { !app.writing("book|${book.id}").running } }
         assertNull(app.writing("book|${book.id}").error)
         assertEquals("only the unit's pages without text", 8, fake.pagesRead)

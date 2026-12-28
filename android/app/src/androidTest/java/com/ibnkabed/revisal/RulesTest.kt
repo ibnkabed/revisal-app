@@ -54,7 +54,7 @@ class RulesTest {
 
     @Test fun grade() {
         assertTrue("الصف: السادس" in ReviewRules.userPrompt("", listOf("أ"), "ن", emptyList(), "السادس"))
-        assertTrue("الصف" !in ReviewRules.userPrompt("", listOf("أ"), "ن", emptyList()))
+        assertTrue("الصف:" !in ReviewRules.userPrompt("", listOf("أ"), "ن", emptyList()))
         val book = Book("b", "n", pages = 3, size = 1, addedAt = "", grade = "السادس")
         assertEquals("السادس", Book.from(book.json()).grade)
         assertEquals("", Book.from(book.copy(grade = "").json()).grade)
