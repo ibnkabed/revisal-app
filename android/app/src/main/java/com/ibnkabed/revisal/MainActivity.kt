@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -279,6 +280,9 @@ fun CurriculaScreen(app: AppState) {
     }
 }
 
+/** The place of the review's progress in the book's list: after the title, the file, the units and the review. */
+private const val PROGRESS_ITEM = 4
+
 @Composable
 fun BookScreen(app: AppState, bookId: String, back: () -> Unit) {
     val store = app.store
@@ -300,8 +304,13 @@ fun BookScreen(app: AppState, bookId: String, back: () -> Unit) {
     var pickUnit by remember { mutableStateOf(false) }
     fun changed() = name != book.name || subject != book.subject || grade != book.grade
     fun saveInfo() { if (changed()) store.updateBook(bookId, name, subject, grade) }
+    // the review's progress is under the units and the button, often below the screen: bring it into view
+    val list = rememberLazyListState()
+    LaunchedEffect(writing.lines.isNotEmpty(), running, writing.error) {
+        if (book.units.isNotEmpty() && (running || writing.lines.isNotEmpty() || writing.error != null)) list.animateScrollToItem(PROGRESS_ITEM)
+    }
 
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton({ saveInfo(); back() }) { Icon(Icons.Filled.ArrowForward, "رجوع") }
