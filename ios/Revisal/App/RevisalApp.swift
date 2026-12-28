@@ -42,6 +42,10 @@ struct RootView: View {
                 .tabItem { Label("الإعدادات", systemImage: "gearshape") }.tag(3)
         }
         .fullScreenCover(isPresented: .constant(Demo.screen == "skills")) { NavigationStack { MySkillsView(track: .qudurat) } }
+        .fullScreenCover(isPresented: .constant(Demo.screen == "book")) { NavigationStack { BookView(bookId: "demo-book") } }
+        .fullScreenCover(isPresented: .constant(Demo.screen == "unit")) {
+            UnitEditor(bookId: "demo-book", pages: 48, draft: UnitDraft(unit: Unit(name: "", pageFrom: 17, pageTo: 32), isNew: true))
+        }
         .alert("بياناتك", isPresented: Binding(get: { store.notice != nil }, set: { if !$0 { store.notice = nil } })) {
             Button("حسنًا") { store.notice = nil }
         } message: {
