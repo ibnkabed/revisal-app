@@ -17,12 +17,16 @@ struct RevisalApp: App {
                 .environmentObject(ai)
                 .environment(\.layoutDirection, .rightToLeft)
                 .task { BankStore.preload() }
+                #if DEBUG
+                .task { await LargeBookCheck.runIfAsked() }
+                #endif
         }
     }
 }
 
 /// Three parts and the settings: the curricula (the student's own books), التحصيلي and القدرات (question banks).
 struct RootView: View {
+    @EnvironmentObject private var store: Store
     @State private var tab = Demo.screen == nil ? 0 : Demo.tab
     @State private var demoSet = Demo.openSet.map { OpenSet(id: $0) }
 
@@ -38,6 +42,15 @@ struct RootView: View {
                 .tabItem { Label("الإعدادات", systemImage: "gearshape") }.tag(3)
         }
         .fullScreenCover(isPresented: .constant(Demo.screen == "skills")) { NavigationStack { MySkillsView(track: .qudurat) } }
+        .fullScreenCover(isPresented: .constant(Demo.screen == "book")) { NavigationStack { BookView(bookId: "demo-book") } }
+        .fullScreenCover(isPresented: .constant(Demo.screen == "unit")) {
+            UnitEditor(bookId: "demo-book", pages: 48, draft: UnitDraft(unit: Unit(name: "", pageFrom: 17, pageTo: 32), isNew: true))
+        }
+        .alert("بياناتك", isPresented: Binding(get: { store.notice != nil }, set: { if !$0 { store.notice = nil } })) {
+            Button("حسنًا") { store.notice = nil }
+        } message: {
+            Text(store.notice ?? "")
+        }
         .fullScreenCover(item: $demoSet) { open in RunView(setId: open.id) }
     }
 }

@@ -16,8 +16,10 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -28,11 +30,15 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import java.io.File
 import java.time.Instant
@@ -47,7 +53,76 @@ class AppState(val store: Store, val ai: Ai, val banks: BankStore) {
     var skillsOf by mutableStateOf<Pair<Track, String?>?>(null)
     /** The open book, here so it is still open after a review or «مهاراتي». */
     var bookId by mutableStateOf<String?>(null)
+
+    /** A review being written, by the screen it was asked from. It belongs to the app, so leaving the screen does not
+     *  stop it, and coming back shows where it stands. */
+    class Writing {
+        var running by mutableStateOf(false)
+        var lines by mutableStateOf(listOf<String>())
+        var error by mutableStateOf<String?>(null)
+    }
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private val writings = HashMap<String, Writing>()
+    /** The screens on show (OnScreen). */
+    val shown = HashSet<String>()
+
+    fun launch(f: suspend () -> Unit) { scope.launch { f() } }
+    fun writing(place: String) = writings.getOrPut(place) { Writing() }
+
+    fun write(place: String, source: ReviewSource) {
+        val w = writing(place)
+        if (w.running) return
+        w.running = true; w.error = null; w.lines = emptyList()
+        scope.launch {
+            try {
+                val set = ReviewMaker.make(source, store, ai, banks) { w.lines = w.lines + it }
+                if (place in shown) { w.lines = emptyList(); openSet = set.id }
+                else w.lines = listOf("اكتملت المراجعة، وهي في «المراجعات السابقة».")
+            } catch (e: Exception) { w.error = e.message }
+            w.running = false
+        }
+    }
 }
+
+/** Writes or restores a backup off the screen's thread; `f` returns the line to show at the end. */
+fun AppState.runBackup(line: String, f: suspend () -> String?) {
+    val w = writing("backup")
+    if (w.running) return
+    w.running = true; w.error = null; w.lines = listOf(line)
+    launch {
+        try { w.lines = listOfNotNull(f()) } catch (e: Exception) { w.lines = emptyList(); w.error = (e as? ReviewError)?.message ?: "تعذّر إكمال العملية" }
+        w.running = false
+    }
+}
+
+/** Copies a book in with its progress; it goes on when the student leaves the screen. */
+fun AppState.addBook(context: android.content.Context, uri: Uri, name: String) {
+    val w = writing("add")
+    if (w.running) return
+    w.running = true; w.error = null; w.lines = listOf("أحفظ الكتاب في الجوال…")
+    launch {
+        try {
+            store.addBook(context, uri, name) { if (it > 0) w.lines = listOf("أحفظ الكتاب في الجوال… $it٪") }
+            w.lines = emptyList()
+        } catch (e: Exception) { w.lines = emptyList(); w.error = (e as? ReviewError)?.message ?: "تعذّرت إضافة الكتاب" }
+        w.running = false
+    }
+}
+
+/** Marks a screen as the one on show, so a review finished there opens at once; a finished line or an error, once seen,
+ *  goes when the student leaves. */
+@Composable
+fun OnScreen(app: AppState, place: String) = DisposableEffect(place) {
+    app.shown += place
+    onDispose {
+        app.shown -= place
+        app.writing(place).let { if (!it.running) { it.lines = emptyList(); it.error = null } }
+    }
+}
+
+@Composable
+fun Confirm(title: String, action: String, cancel: () -> Unit, go: () -> Unit) = AlertDialog(onDismissRequest = cancel, title = { Text(title) },
+    confirmButton = { TextButton(go) { Text(action, color = Color(0xFFD32F2F)) } }, dismissButton = { TextButton(cancel) { Text("إلغاء") } })
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -78,6 +153,8 @@ fun RevisalTheme(content: @Composable () -> Unit) {
 @Composable
 fun Root(app: AppState) {
     var tab by androidx.compose.runtime.saveable.rememberSaveable { mutableIntStateOf(0) }
+    app.store.notice?.let { AlertDialog(onDismissRequest = { app.store.notice = null }, title = { Text("بياناتك") }, text = { Text(it) },
+        confirmButton = { TextButton({ app.store.notice = null }) { Text("حسنًا") } }) }
     val open = app.openSet
     if (open != null) {
         BackHandler { app.openSet = null }
@@ -167,7 +244,7 @@ fun LazyListScope.history(app: AppState, list: List<ReviewSet>) {
 fun CurriculaScreen(app: AppState) {
     val store = app.store
     val context = LocalContext.current
-    var error by remember { mutableStateOf<String?>(null) }
+    val adding = app.writing("add")
     store.version
     app.bookId?.let { id ->
         BackHandler { app.bookId = null }
@@ -180,15 +257,16 @@ fun CurriculaScreen(app: AppState) {
         context.contentResolver.query(uri, null, null, null, null)?.use { c ->
             if (c.moveToFirst()) c.getColumnIndex(OpenableColumns.DISPLAY_NAME).takeIf { it >= 0 }?.let { name = c.getString(it) }
         }
-        error = try { store.addBook(context, uri, name); null } catch (e: Exception) { e.message }
+        app.addBook(context.applicationContext, uri, name)
     }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.weight(1f)) { Title("المنهج") }
-                FilledTonalButton({ pick.launch(arrayOf("application/pdf")) }) { Icon(Icons.Filled.NoteAdd, null); Spacer(Modifier.width(6.dp)); Text("أضف كتابًا أو ملخصًا") }
+                FilledTonalButton({ pick.launch(arrayOf("application/pdf")) }, enabled = !adding.running) { Icon(Icons.Filled.NoteAdd, null); Spacer(Modifier.width(6.dp)); Text("أضف كتابًا أو ملخصًا") }
             }
         }
+        item { ProgressLines(adding.lines, adding.running, adding.error) }
         if (app.ai.linked.isEmpty()) item {
             Panel { Row { Icon(Icons.Filled.Key, null, tint = Color(0xFFEF6C00)); Spacer(Modifier.width(8.dp)); Text("اربط مزوّد ذكاء اصطناعي من «الإعدادات» ليكتب أسئلة كتبك وملخصاتك: Gemini مجاني ويكفي.", color = Color(0xFFEF6C00)) } }
         }
@@ -206,33 +284,45 @@ fun CurriculaScreen(app: AppState) {
                 }
             }
         }
-        error?.let { item { Text(it, color = Color(0xFFD32F2F)) } }
     }
 }
+
+/** The place of the review's progress in the book's list: after the title, the file, the units and the review. */
+private const val PROGRESS_ITEM = 4
 
 @Composable
 fun BookScreen(app: AppState, bookId: String, back: () -> Unit) {
     val store = app.store
     store.version
     val book = store.book(bookId) ?: run { back(); return }
-    val scope = rememberCoroutineScope()
     val prefs = LocalContext.current.getSharedPreferences("revisal.ui", 0)
     var count by remember { mutableIntStateOf(prefs.getInt("curriculum.count", ReviewRules.DEFAULT_COUNT)) }
     var unitId by remember { mutableStateOf("") }
     var name by remember(bookId) { mutableStateOf(book.name) }
     var subject by remember(bookId) { mutableStateOf(book.subject) }
+    var grade by remember(bookId) { mutableStateOf(book.grade) }
+    val place = "book|$bookId"
+    val writing = app.writing(place)
+    val running = writing.running
+    OnScreen(app, place)
+    var deleting by remember { mutableStateOf(false) }
+    var deletingUnit by remember { mutableStateOf<BookUnit?>(null) }
     var editing by remember { mutableStateOf<Pair<BookUnit, Boolean>?>(null) }
-    var running by remember { mutableStateOf(false) }
-    var lines by remember { mutableStateOf(listOf<String>()) }
-    var error by remember { mutableStateOf<String?>(null) }
     var pickUnit by remember { mutableStateOf(false) }
-    fun saveInfo() { if (name != book.name || subject != book.subject) store.updateBook(bookId, name, subject) }
+    fun changed() = name != book.name || subject != book.subject || grade != book.grade
+    fun saveInfo() { if (changed()) store.updateBook(bookId, name, subject, grade) }
+    // the review's progress is under the units and the button, often below the screen: bring it into view
+    val list = rememberLazyListState()
+    LaunchedEffect(writing.lines.isNotEmpty(), running, writing.error) {
+        if (book.units.isNotEmpty() && (running || writing.lines.isNotEmpty() || writing.error != null)) list.animateScrollToItem(PROGRESS_ITEM)
+    }
 
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton({ saveInfo(); back() }) { Icon(Icons.Filled.ArrowForward, "رجوع") }
-                Text(book.name, fontSize = 20.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                Text(book.name, Modifier.weight(1f), fontSize = 20.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                IconButton({ deleting = true }) { Icon(Icons.Filled.DeleteOutline, "احذف الكتاب") }
             }
         }
         item {
@@ -240,20 +330,22 @@ fun BookScreen(app: AppState, bookId: String, back: () -> Unit) {
                 Text("الملف", fontWeight = FontWeight.SemiBold)
                 OutlinedTextField(name, { name = it }, label = { Text("اسم الكتاب أو الملخص") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(subject, { subject = it }, label = { Text("المادة (مثال: لغتي، العلوم، English)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(grade, { grade = it }, label = { Text("الصف (مثال: السادس الابتدائي)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 Row { Text("الصفحات", Modifier.weight(1f)); Text("${book.pages}") }
-                if (name != book.name || subject != book.subject) TextButton(::saveInfo) { Text("احفظ") }
+                if (changed()) TextButton(::saveInfo) { Text("احفظ") }
             }
         }
         item {
             Panel {
                 Text("الوحدات", fontWeight = FontWeight.SemiBold)
+                if (book.units.isEmpty()) Text("الكتاب محفوظ كاملًا. أضف الوحدة أو الفصل الذي تريد مراجعته بصفحاته، فلا يُرسل إلى الذكاء الاصطناعي غيرها ولا تستهلك من رصيدك إلا قدرها.")
                 book.units.forEach { u ->
                     Row(Modifier.fillMaxWidth().clickable { editing = u to false }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text(u.name)
                             Footer(u.pagesText + if (u.skills.isEmpty()) "" else " · " + skillsWord(u.skills.size))
                         }
-                        IconButton({ store.deleteUnit(bookId, u.id) }) { Icon(Icons.Filled.DeleteOutline, "احذف الوحدة") }
+                        IconButton({ deletingUnit = u }) { Icon(Icons.Filled.DeleteOutline, "احذف الوحدة") }
                     }
                 }
                 TextButton({
@@ -277,38 +369,33 @@ fun BookScreen(app: AppState, bookId: String, back: () -> Unit) {
                 }
                 CountPicker(count) { count = it; prefs.edit().putInt("curriculum.count", it).apply() }
                 Button({
-                    saveInfo(); running = true; error = null; lines = emptyList()
-                    scope.launch {
-                        try {
-                            val set = ReviewMaker.make(ReviewSource(Track.CURRICULUM, bookId, unitId.ifEmpty { null }, null, count), store, app.ai, app.banks) { lines = lines + it }
-                            lines = emptyList(); app.openSet = set.id
-                        } catch (e: Exception) { error = e.message }
-                        running = false
-                    }
+                    saveInfo(); app.write(place, ReviewSource(Track.CURRICULUM, bookId, unitId.ifEmpty { null }, null, count))
                 }, Modifier.fillMaxWidth(), enabled = !running && app.ai.linked.isNotEmpty()) { Icon(Icons.Filled.PlayArrow, null); Text("ابدأ المراجعة") }
                 Footer("كل سؤال يبيّن القسم أو المهارة التي يقيسها، وكلما زاد العدد تنوّعت المهارات حتى تغطي الوحدة كلها. وزر «حدّث» يأتي بأسئلة جديدة لم تُسأل من قبل.")
             }
         }
-        item { ProgressLines(lines, running, error) }
+        item { ProgressLines(writing.lines, running, writing.error) }
         val reviews = store.history(Track.CURRICULUM, bookId)
         if (reviews.isNotEmpty()) item { SkillsLink { app.skillsOf = Track.CURRICULUM to bookId } }
         history(app, reviews)
     }
 
+    if (deleting) Confirm("حذف «${book.name}» ووحداته من التطبيق؟ لا يمكن التراجع، ويبقى ملفك الأصلي كما هو.", "احذف الكتاب", { deleting = false }) { deleting = false; back(); store.deleteBook(bookId) }
+    deletingUnit?.let { u -> Confirm("حذف وحدة «${u.name}» ومهاراتها؟ لا يمكن التراجع.", "احذف الوحدة", { deletingUnit = null }) { store.deleteUnit(bookId, u.id); deletingUnit = null } }
     editing?.let { (u, isNew) -> UnitDialog(app, book, u, isNew) { editing = null } }
 }
 
 @Composable
 fun UnitDialog(app: AppState, book: Book, start: BookUnit, isNew: Boolean, done: () -> Unit) {
     var name by remember { mutableStateOf(start.name) }
-    var from by remember { mutableIntStateOf(start.pageFrom) }
-    var to by remember { mutableIntStateOf(start.pageTo) }
+    var from by remember { mutableStateOf("${start.pageFrom}") }
+    var to by remember { mutableStateOf("${start.pageTo}") }
     var error by remember { mutableStateOf<String?>(null) }
     AlertDialog(onDismissRequest = done, title = { Text(if (isNew) "وحدة جديدة" else "الوحدة") }, text = {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedTextField(name, { name = it }, label = { Text("اسم الوحدة (مثال: الوحدة الأولى)") }, singleLine = true)
-            Stepper("من صفحة $from", { if (from > 1) from-- }, { if (from < book.pages) from++ })
-            Stepper("إلى صفحة $to", { if (to > 1) to-- }, { if (to < book.pages) to++ })
+            PageField("من صفحة", from, book.pages) { from = it }
+            PageField("إلى صفحة", to, book.pages) { to = it }
             if (start.skills.isNotEmpty()) {
                 Text("أقسام الوحدة ومهاراتها", fontWeight = FontWeight.SemiBold)
                 start.skills.forEach { s -> Row { Text(s, Modifier.weight(1f), fontSize = 13.sp); Text("${start.asked[s] ?: 0}", fontSize = 13.sp) } }
@@ -319,19 +406,24 @@ fun UnitDialog(app: AppState, book: Book, start: BookUnit, isNew: Boolean, done:
     }, confirmButton = {
         TextButton({
             error = try {
-                if (isNew) app.store.addUnit(book.id, name, from, to) else app.store.updateUnit(book.id, start.copy(name = name, pageFrom = from, pageTo = to))
+                val a = ReviewRules.decimalValue(from) ?: throw ReviewError("اكتب رقم الصفحة الأولى")
+                val b = ReviewRules.decimalValue(to) ?: throw ReviewError("اكتب رقم الصفحة الأخيرة")
+                if (isNew) app.store.addUnit(book.id, name, a, b) else app.store.updateUnit(book.id, start.copy(name = name, pageFrom = a, pageTo = b))
                 done(); null
             } catch (e: Exception) { e.message }
         }) { Text("احفظ") }
     }, dismissButton = { TextButton(done) { Text("إلغاء") } })
 }
 
+/** A page number, typed or moved by one. */
 @Composable
-fun Stepper(label: String, minus: () -> Unit, plus: () -> Unit) {
+fun PageField(label: String, value: String, pages: Int, onChange: (String) -> Unit) {
+    val n = ReviewRules.decimalValue(value) ?: 1
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(label, Modifier.weight(1f))
-        IconButton(minus) { Icon(Icons.Filled.Remove, "أقل") }
-        IconButton(plus) { Icon(Icons.Filled.Add, "أكثر") }
+        OutlinedTextField(value, { v -> onChange(v.filter(Char::isDigit).take(5)) }, label = { Text(label) }, singleLine = true, modifier = Modifier.weight(1f),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+        IconButton({ onChange("${(n - 1).coerceIn(1, pages)}") }) { Icon(Icons.Filled.Remove, "أقل") }
+        IconButton({ onChange("${(n + 1).coerceIn(1, pages)}") }) { Icon(Icons.Filled.Add, "أكثر") }
     }
 }
 
@@ -409,7 +501,7 @@ fun SettingsScreen(app: AppState) {
     val keys = remember { mutableStateMapOf<String, String>() }
     val messages = remember { mutableStateMapOf<String, String>() }
     var linking by remember { mutableStateOf<String?>(null) }
-    var backupMessage by remember { mutableStateOf<String?>(null) }
+    val backup = app.writing("backup")
     var restoreUri by remember { mutableStateOf<Uri?>(null) }
     val restore = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { restoreUri = it }
 
@@ -462,15 +554,18 @@ fun SettingsScreen(app: AppState) {
             Panel {
                 Text("بياناتك", fontWeight = FontWeight.SemiBold)
                 TextButton({
-                    try {
+                    app.runBackup("أجمع بياناتك وكتبك في ملف واحد…") {
                         val f = store.exportBackup(File(context.cacheDir, "backup"))
                         val uri = FileProvider.getUriForFile(context, context.packageName + ".files", f)
                         context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("application/zip")
                             .putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), "انسخ بياناتك احتياطًا"))
-                    } catch (e: Exception) { backupMessage = e.message }
-                }) { Icon(Icons.Filled.Backup, null); Spacer(Modifier.width(6.dp)); Text("انسخ بياناتك احتياطًا") }
-                TextButton({ restore.launch(arrayOf("application/zip", "application/octet-stream")) }) { Icon(Icons.Filled.Restore, null); Spacer(Modifier.width(6.dp)); Text("استعد نسخة احتياطية") }
-                backupMessage?.let { Text(it, fontSize = 14.sp) }
+                        null
+                    }
+                }, enabled = !backup.running) { Icon(Icons.Filled.Backup, null); Spacer(Modifier.width(6.dp)); Text("انسخ بياناتك احتياطًا") }
+                TextButton({ restore.launch(arrayOf("application/zip", "application/octet-stream")) }, enabled = !backup.running) { Icon(Icons.Filled.Restore, null); Spacer(Modifier.width(6.dp)); Text("استعد نسخة احتياطية") }
+                backup.lines.forEach { Text(it, fontSize = 14.sp) }
+                if (backup.running) LinearProgressIndicator(Modifier.fillMaxWidth())
+                backup.error?.let { Text(it, fontSize = 14.sp, color = Color(0xFFD32F2F)) }
                 Footer("كل بياناتك في هذا الجوال وحده: الكتب ووحداتها والمراجعات وتقدّمك في البنوك. احفظ نسخة في مكان آمن من حين لآخر.")
             }
         }
@@ -490,7 +585,7 @@ fun SettingsScreen(app: AppState) {
     restoreUri?.let { uri ->
         AlertDialog(onDismissRequest = { restoreUri = null }, title = { Text("تحل النسخة الاحتياطية محل كل بياناتك الحالية؟") },
             confirmButton = { TextButton({
-                backupMessage = try { store.restoreBackup(context, uri); "استُعيدت النسخة الاحتياطية." } catch (e: Exception) { e.message }
+                app.runBackup("أستعيد النسخة الاحتياطية…") { store.restoreBackup(context.applicationContext, uri); "استُعيدت النسخة الاحتياطية." }
                 restoreUri = null
             }) { Text("استعدها", color = Color(0xFFD32F2F)) } },
             dismissButton = { TextButton({ restoreUri = null }) { Text("إلغاء") } })

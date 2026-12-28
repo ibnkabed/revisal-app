@@ -7,10 +7,14 @@ struct CurriculaView: View {
     @EnvironmentObject private var ai: AIClient
     @State private var picking = false
     @State private var error: String?
+    @State private var adding: Int?            // the percent copied, while a book is added
+    @State private var deleting: Book?
 
     var body: some View {
         NavigationStack {
             List {
+                ProgressLines(lines: adding.map { ["أحفظ الكتاب في الجوال…" + ($0 > 0 ? " \($0)٪" : "")] } ?? [],
+                              running: adding != nil, error: error)
                 if ai.linked.isEmpty {
                     Section {
                         Label("اربط مزوّد ذكاء اصطناعي من «الإعدادات» ليكتب أسئلة كتبك وملخصاتك: Gemini مجاني ويكفي.",
@@ -37,13 +41,19 @@ struct CurriculaView: View {
                                 .font(.caption).foregroundColor(.secondary)
                         }
                     }
+                    .swipeActions(allowsFullSwipe: false) {
+                        Button("حذف") { deleting = book }.tint(.red)
+                    }
                 }
-                .onDelete { offsets in
-                    for i in offsets { store.deleteBook(store.books[i].id) }
+            }
+            .confirmationDialog("حذف «\(deleting?.name ?? "")» ووحداته من التطبيق؟ لا يمكن التراجع، ويبقى ملفك الأصلي كما هو.",
+                                isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
+                                titleVisibility: .visible) {
+                Button("احذف الكتاب", role: .destructive) {
+                    if let deleting { store.deleteBook(deleting.id) }
+                    deleting = nil
                 }
-                if let error {
-                    Text(error).foregroundColor(.red)
-                }
+                Button("إلغاء", role: .cancel) { deleting = nil }
             }
             .navigationTitle("المنهج")
             .navigationDestination(for: Book.self) { book in
@@ -56,15 +66,20 @@ struct CurriculaView: View {
                     } label: {
                         Label("أضف كتابًا أو ملخصًا", systemImage: "doc.badge.plus")
                     }
+                    .disabled(adding != nil)
                 }
             }
             .fileImporter(isPresented: $picking, allowedContentTypes: [.pdf]) { result in
                 guard case .success(let url) = result else { return }
-                do {
-                    _ = try store.addBook(from: url)
-                    error = nil
-                } catch {
-                    self.error = error.localizedDescription
+                adding = 0
+                error = nil
+                Task {
+                    defer { adding = nil }
+                    do {
+                        _ = try await store.addBook(from: url) { if adding != nil { adding = $0 } }
+                    } catch {
+                        self.error = error.localizedDescription
+                    }
                 }
             }
         }
@@ -84,6 +99,8 @@ struct BookView: View {
     @State private var unitId = ""             // "" = a random unit each time
     @State private var name = ""
     @State private var subject = ""
+    @State private var grade = ""
+    @State private var deletingUnit: Unit?
     @State private var editing: UnitDraft?
     @State private var running = false
     @State private var lines: [String] = []
@@ -98,10 +115,14 @@ struct BookView: View {
                 Section("الملف") {
                     TextField("اسم الكتاب أو الملخص", text: $name, onCommit: saveInfo)
                     TextField("المادة (مثال: لغتي، العلوم، English)", text: $subject, onCommit: saveInfo)
+                    TextField("الصف (مثال: السادس الابتدائي)", text: $grade, onCommit: saveInfo)
                     LabeledContent("الصفحات", value: "\(book.pages)")
                 }
 
                 Section {
+                    if book.units.isEmpty {
+                        Text("الكتاب محفوظ كاملًا. أضف الوحدة أو الفصل الذي تريد مراجعته بصفحاته، فلا يُرسل إلى الذكاء الاصطناعي غيرها ولا تستهلك من رصيدك إلا قدرها.")
+                    }
                     ForEach(book.units) { unit in
                         Button {
                             editing = UnitDraft(unit: unit)
@@ -112,8 +133,10 @@ struct BookView: View {
                                     .font(.caption).foregroundColor(.secondary)
                             }
                         }
+                        .swipeActions(allowsFullSwipe: false) {
+                            Button("حذف") { deletingUnit = unit }.tint(.red)
+                        }
                     }
-                    .onDelete { store.deleteUnits(bookId, at: $0) }
                     Button {
                         let last = book.units.last?.pageTo ?? 0
                         let from = min(last + 1, book.pages)
@@ -172,6 +195,16 @@ struct BookView: View {
         .onAppear {
             name = book?.name ?? ""
             subject = book?.subject ?? ""
+            grade = book?.grade ?? ""
+        }
+        .confirmationDialog("حذف وحدة «\(deletingUnit?.name ?? "")» ومهاراتها؟ لا يمكن التراجع.",
+                            isPresented: Binding(get: { deletingUnit != nil }, set: { if !$0 { deletingUnit = nil } }),
+                            titleVisibility: .visible) {
+            Button("احذف الوحدة", role: .destructive) {
+                if let deletingUnit { store.deleteUnit(bookId, deletingUnit.id) }
+                deletingUnit = nil
+            }
+            Button("إلغاء", role: .cancel) { deletingUnit = nil }
         }
         .onDisappear(perform: saveInfo)
         .sheet(item: $editing) { draft in
@@ -183,8 +216,8 @@ struct BookView: View {
     }
 
     private func saveInfo() {
-        guard let book, name != book.name || subject != book.subject else { return }
-        store.updateBook(bookId, name: name, subject: subject)
+        guard let book, name != book.name || subject != book.subject || grade != book.grade else { return }
+        store.updateBook(bookId, name: name, subject: subject, grade: grade)
     }
 
     private func start() {
@@ -217,6 +250,30 @@ struct UnitDraft: Identifiable {
     var id: String { unit.id }
 }
 
+/// A page number, typed or moved by one.
+struct PageField: View {
+    let label: String
+    @Binding var page: Int
+    let pages: Int
+    @State private var typed = ""
+
+    var body: some View {
+        Stepper(value: $page, in: 0...max(pages, 1)) {
+            HStack {
+                Text(label)
+                TextField("1", text: $typed)
+                    .keyboardType(.numberPad)
+                    .textFieldStyle(.roundedBorder)
+                    .frame(width: 80)
+            }
+        }
+        .onAppear { typed = "\(page)" }
+        // an empty or unreadable field is page 0, which saving refuses
+        .onChange(of: typed) { _, t in page = ReviewRules.decimalValue(t) ?? 0 }
+        .onChange(of: page) { _, p in if (ReviewRules.decimalValue(typed) ?? 0) != p { typed = "\(p)" } }
+    }
+}
+
 /// A unit's name and pages, and the skills the AI found in it.
 struct UnitEditor: View {
     let bookId: String
@@ -231,8 +288,8 @@ struct UnitEditor: View {
             Form {
                 Section("الوحدة") {
                     TextField("اسم الوحدة (مثال: الوحدة الأولى)", text: $draft.unit.name)
-                    Stepper("من صفحة \(draft.unit.pageFrom)", value: $draft.unit.pageFrom, in: 1...max(pages, 1))
-                    Stepper("إلى صفحة \(draft.unit.pageTo)", value: $draft.unit.pageTo, in: 1...max(pages, 1))
+                    PageField(label: "من صفحة", page: $draft.unit.pageFrom, pages: pages)
+                    PageField(label: "إلى صفحة", page: $draft.unit.pageTo, pages: pages)
                 }
                 if !draft.unit.skills.isEmpty {
                     Section {
@@ -271,10 +328,7 @@ struct UnitEditor: View {
             if draft.isNew {
                 try store.addUnit(bookId, name: draft.unit.name, from: draft.unit.pageFrom, to: draft.unit.pageTo)
             } else {
-                var u = draft.unit
-                let n = u.name.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !n.isEmpty { u.name = String(n.prefix(60)) }
-                try store.updateUnit(bookId, u)
+                try store.updateUnit(bookId, draft.unit)
             }
             dismiss()
         } catch {

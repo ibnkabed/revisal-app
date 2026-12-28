@@ -50,12 +50,14 @@ data class BookUnit(
 }
 
 data class Book(val id: String, val name: String, val subject: String = "", val pages: Int, val size: Int, val addedAt: String,
-                val units: List<BookUnit> = emptyList()) {
+                val units: List<BookUnit> = emptyList(), /** The student's class, so the questions suit it. */ val grade: String = "") {
     fun json(): JSONObject = JSONObject().put("id", id).put("name", name).put("subject", subject).put("pages", pages)
         .put("size", size).put("addedAt", addedAt).put("units", JSONArray(units.map { it.json() }))
+        .apply { if (grade.isNotEmpty()) put("grade", grade) }
     companion object {
         fun from(o: JSONObject) = Book(o.getString("id"), o.optString("name"), o.optString("subject"), o.optInt("pages"),
-            o.optInt("size"), o.optString("addedAt"), o.optJSONArray("units")?.objects()?.map { BookUnit.from(it) } ?: emptyList())
+            o.optInt("size"), o.optString("addedAt"), o.optJSONArray("units")?.objects()?.map { BookUnit.from(it) } ?: emptyList(),
+            o.optString("grade"))
     }
 }
 
@@ -76,6 +78,7 @@ data class ReviewSet(
     val id: String = newId(), val title: String, val source: ReviewSource, val createdAt: String = stamp(),
     val questions: List<ReviewQuestion>, val choices: List<Int?> = List(questions.size) { null },
     val finishedAt: String? = null, val unitId: String? = null,
+    /** What the student should know about these questions: pages that could not be read. */ val note: String? = null,
 ) {
     /** «أعد أخطائي» of another review. */
     val isRetry get() = title.endsWith(RETRY_SUFFIX)
@@ -86,7 +89,7 @@ data class ReviewSet(
     fun json(): JSONObject = JSONObject().put("id", id).put("title", title).put("source", source.json()).put("createdAt", createdAt)
         .put("questions", JSONArray(questions.map { it.json() }))
         .put("choices", JSONArray(choices.map { it ?: JSONObject.NULL })).apply {
-            finishedAt?.let { put("finishedAt", it) }; unitId?.let { put("unitId", it) }
+            finishedAt?.let { put("finishedAt", it) }; unitId?.let { put("unitId", it) }; note?.let { put("note", it) }
         }
     companion object {
         const val RETRY_SUFFIX = " · أخطائي"
@@ -95,7 +98,7 @@ data class ReviewSet(
             val ch = o.optJSONArray("choices")
             return ReviewSet(o.getString("id"), o.optString("title"), ReviewSource.from(o.getJSONObject("source")), o.optString("createdAt"), qs,
                 qs.indices.map { i -> if (ch == null || i >= ch.length() || ch.isNull(i)) null else ch.getInt(i) },
-                o.optStringOrNull("finishedAt"), o.optStringOrNull("unitId"))
+                o.optStringOrNull("finishedAt"), o.optStringOrNull("unitId"), o.optStringOrNull("note"))
         }
     }
 }

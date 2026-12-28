@@ -71,8 +71,23 @@ enum BookRules {
         return text.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    /// False when the pages are (mostly) scanned images: then Gemini reads the PDF itself.
-    static func isReadable(_ text: String, pages: Int) -> Bool {
-        Double(text.unicodeScalars.count) >= Double(minCharsPerPage) * Double(pages) * 0.5
+    /// Under this a page holds nothing to ask about: a page number, a running title.
+    static let emptyPage = 40
+    /// Page images sent to Gemini in one call.
+    static let imagesPerCall = 10
+
+    /// Which of the pages (by index) have almost no text of their own: scanned, or drawn as shapes. Judged page
+    /// by page, because one full page would hide many empty ones in a unit's total.
+    static func unreadPages(_ pages: [String]) -> [Int] {
+        pages.indices.filter { tidy(pages[$0]).unicodeScalars.count < minCharsPerPage }
+    }
+
+    /// Page numbers as the student reads them: «20–23، 27».
+    static func pageList(_ pages: [Int]) -> String {
+        var runs: [(Int, Int)] = []
+        for p in pages.sorted() {
+            if let last = runs.last, last.1 == p - 1 { runs[runs.count - 1].1 = p } else { runs.append((p, p)) }
+        }
+        return runs.map { $0.0 == $0.1 ? "\($0.0)" : "\($0.0)–\($0.1)" }.joined(separator: "، ")
     }
 }

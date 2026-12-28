@@ -100,6 +100,7 @@ struct Book: Codable, Identifiable, Hashable {
     var size: Int
     var addedAt: String
     var units: [Unit] = []
+    var grade: String = ""        // the student's class, so the questions suit it
 
     init(id: String, name: String, pages: Int, size: Int, addedAt: String) {
         self.id = id
@@ -109,7 +110,7 @@ struct Book: Codable, Identifiable, Hashable {
         self.addedAt = addedAt
     }
 
-    enum CodingKeys: String, CodingKey { case id, name, subject, pages, size, addedAt, units }
+    enum CodingKeys: String, CodingKey { case id, name, subject, pages, size, addedAt, units, grade }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -120,6 +121,7 @@ struct Book: Codable, Identifiable, Hashable {
         size = (try? c.decodeIfPresent(Int.self, forKey: .size)) ?? 0
         addedAt = (try? c.decodeIfPresent(String.self, forKey: .addedAt)) ?? ""
         units = (try? c.decodeIfPresent([Unit].self, forKey: .units)) ?? []
+        grade = (try? c.decodeIfPresent(String.self, forKey: .grade)) ?? ""
     }
 }
 
@@ -143,6 +145,7 @@ struct ReviewSet: Codable, Identifiable, Hashable {
     var choices: [Int?]
     var finishedAt: String?
     var unitId: String?           // المنهج: the unit it was written from, the reference for «اشرح لي»
+    var note: String?             // what the student should know about these questions: pages that could not be read
 
     init(title: String, source: ReviewSource, questions: [ReviewQuestion]) {
         self.title = title

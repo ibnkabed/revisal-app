@@ -1,7 +1,7 @@
 import Foundation
 
 /// Screenshot mode for the README (2026-11-02): `-demo <screen>` opens the app on sample data in a folder of
-/// its own, never the student's. Screens: curricula, bank, question, answered, result, skills, settings. The CI job
+/// its own, never the student's. Screens: curricula, bank, question, answered, result, skills, book, unit, settings. The CI job
 /// `screenshots.yml` launches each one in the simulator and saves the screen.
 enum Demo {
     static let screen: String? = {
@@ -13,7 +13,7 @@ enum Demo {
     /// The tab the screen lives in: 0 المنهج, 1 التحصيلي, 2 القدرات, 3 الإعدادات.
     static var tab: Int {
         switch screen {
-        case "curricula": return 0
+        case "curricula", "book", "unit": return 0
         case "answered": return 1
         case "settings": return 3
         default: return 2

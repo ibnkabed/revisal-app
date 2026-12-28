@@ -1,6 +1,7 @@
 package com.ibnkabed.revisal
 
 import android.content.Context
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -20,7 +21,8 @@ object ReviewMaker {
                 if (running) throw ReviewError("مراجعة أخرى تُكتب الآن، انتظرها")
                 running = true
                 try { curriculum(src, store, ai, progress) }
-                catch (e: ReviewError) { throw e } catch (e: AIError) { throw e }
+                catch (e: ReviewError) { throw e } catch (e: AIError) { throw e } catch (e: CancellationException) { throw e }
+                catch (e: OutOfMemoryError) { throw ReviewError("ذاكرة الجوال لا تكفي لقراءة هذه الوحدة الآن. أغلق التطبيقات الأخرى، أو قلّل صفحات الوحدة.") }
                 catch (e: Exception) { throw ReviewError("خطأ غير متوقع أثناء كتابة الأسئلة") }
                 finally { running = false }
             }
@@ -49,14 +51,15 @@ object ReviewMaker {
         var unit = (src.unitId?.let { id -> book.units.firstOrNull { it.id == id } } ?: book.units.random())
         if (src.unitId == null) progress("الوحدة المختارة: ${unit.name}")
 
-        val text = unitText(book, unit, store, ai, progress)
+        val (text, note) = unitText(book, unit, store, ai, progress)
+        unit = store.unit(book.id, unit) ?: throw ReviewError("تغيّرت الوحدة أثناء قراءتها. ابدأ المراجعة من جديد.")
         val language = ReviewRules.language(text)
 
         if (unit.skills.isEmpty()) {
             progress("أستخرج أقسام الوحدة ومهاراتها…")
-            val reply = ai.chat(ReviewRules.skillsMessages(book.subject, text, language), true, emptySet(), 0.2)
+            val reply = ai.chat(ReviewRules.skillsMessages(book.subject, text, language, book.grade), true, emptySet(), 0.2)
             unit = unit.copy(skills = ReviewRules.parseSkills(reply.first).ifEmpty { listOf(if (language == "ar") "فهم المحتوى" else "Understanding the content") })
-            store.recordUnit(book.id, unit)
+            store.recordSkills(book.id, unit)
         }
 
         val targets = if (src.weak) SkillStats.targets(SkillStats.of(store.history(Track.CURRICULUM, book.id)), unit, src.count)
@@ -92,36 +95,53 @@ object ReviewMaker {
 
         if (items.isEmpty()) throw ReviewError("لم يُكتب أي سؤال صالح. جرّب مرة أخرى أو مزوّدًا آخر.")
         items = ReviewRules.balance(items)
-        store.recordUnit(book.id, ReviewRules.record(items, unit))
-        val set = ReviewSet(title = book.name + " · " + unit.name, source = src, questions = items, unitId = unit.id)
+        store.recordAsked(book.id, unit, items)
+        val set = ReviewSet(title = book.name + " · " + unit.name, source = src, questions = items, unitId = unit.id, note = note)
         store.add(set)
         return set
     }
 
-    /** The unit's text, read once and kept: the PDF's own text, or Gemini's transcription of scanned pages. */
-    private suspend fun unitText(book: Book, unit: BookUnit, store: Store, ai: Ai, progress: (String) -> Unit): String {
-        store.unitText(unit.id)?.takeIf { it.isNotEmpty() }?.let { return it }
+    /**
+     * The unit's text, read once and kept, and a note for the student when some pages could not be read. Only the
+     * unit's own pages are read, whatever the size of the book: the PDF's text, and Gemini's transcription of the
+     * pages that have none. Each transcribed page is kept, so it is never paid for twice.
+     */
+    private suspend fun unitText(book: Book, unit: BookUnit, store: Store, ai: Ai, progress: (String) -> Unit): Pair<String, String?> {
+        store.checkedText(unit.id)?.takeIf { it.isNotEmpty() }?.let { return it to null }
         progress("أقرأ صفحات الوحدة…")
         val file = store.bookFile(book.id)
-        val (read, readable) = withContext(Dispatchers.IO) { BookText.text(file, unit.pageFrom, unit.pageTo) }
-        var text = read
-        if (!readable) {
-            progress("صفحات الوحدة صور: يقرؤها Gemini…")
-            val pdf = withContext(Dispatchers.IO) { BookText.subset(file, unit.pageFrom, unit.pageTo) }
-            text = ai.gemini(pdf, "application/pdf", ReviewRules.TRANSCRIBE_PROMPT,
-                "هذا الكتاب صور لا نص فيها، ويقرؤه Gemini وحده: اربط Gemini من «الإعدادات».")
-            if (text.trim().length < 200) throw ReviewError("لم يُستخرج نص كافٍ من صفحات هذه الوحدة")
+        val texts = withContext(Dispatchers.IO) { BookText.pages(file, unit.pageFrom, unit.pageTo) }.toMutableList()
+        val unread = BookRules.unreadPages(texts)
+        for (i in unread) store.pageText(book.id, unit.pageFrom + i)?.let { texts[i] = it }
+        val todo = unread.filter { store.pageText(book.id, unit.pageFrom + it) == null }
+        val left = todo.toMutableList()
+        var note: String? = null
+        try {
+            for (part in todo.chunked(BookRules.IMAGES_PER_CALL)) {
+                progress("يقرأ Gemini الصفحات المصوّرة: ${BookRules.pageList(part.map { unit.pageFrom + it })}…")
+                val images = withContext(Dispatchers.IO) { BookText.images(file, part.map { unit.pageFrom + it }) }
+                val reply = ai.gemini(images, "image/jpeg", ReviewRules.TRANSCRIBE_PROMPT, "هذه الصفحات صور لا نص فيها، ويقرؤها Gemini وحده: اربط Gemini من «الإعدادات».")
+                val split = ReviewRules.splitPages(reply, part.size)
+                if (split == null) texts[part.first()] = reply.replace(ReviewRules.PAGE_MARK, "")
+                else part.forEachIndexed { k, i -> texts[i] = split[k]; store.savePageText(book.id, unit.pageFrom + i, split[k]) }
+                left -= part.toSet()
+            }
+        } catch (e: AIError) {
+            // most of the unit is missing: no questions from the little that is left
+            if (left.count { BookRules.tidy(texts[it]).length < BookRules.EMPTY_PAGE } * 2 > texts.size) throw e
+            note = "لم تدخل في هذه الأسئلة صفحات بلا نص مقروء: ${BookRules.pageList(left.map { unit.pageFrom + it })}. " + e.message
         }
-        text = text.take(ReviewRules.MAX_TEXT)
-        store.saveUnitText(unit.id, text)
-        return text
+        val text = BookRules.tidy(texts.joinToString("\n")).take(ReviewRules.MAX_TEXT)
+        if (text.length < (if (unread.isEmpty()) 60 else 200)) throw ReviewError("لم يُستخرج نص كافٍ من صفحات هذه الوحدة")
+        store.saveUnitText(book.id, unit, text, whole = note == null)
+        return text to note
     }
 
     private suspend fun writeRound(book: Book, unit: BookUnit, targets: List<String>, text: String, have: List<ReviewQuestion>,
                                    ai: Ai, used: MutableList<String>): List<ReviewQuestion> {
         val avoid = unit.stems + have.map { ReviewRules.norm(it.text) }
         val messages = listOf("system" to ReviewRules.systemPrompt(ReviewRules.language(text)),
-            "user" to ReviewRules.userPrompt(book.subject, targets, text, avoid))
+            "user" to ReviewRules.userPrompt(book.subject, targets, text, avoid, book.grade))
         val reply = ai.chat(messages, true, emptySet(), 0.7)
         used += reply.second
         val seen = avoid.toMutableSet()
