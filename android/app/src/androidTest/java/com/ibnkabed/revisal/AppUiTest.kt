@@ -271,6 +271,7 @@ class AppUiTest {
         val gate = CompletableDeferred<Unit>().also { fake.gate = it }
         tap("ابدأ المراجعة")
         waitFor("يقرأ Gemini الصفحات المصوّرة: 121–122، 124–125"); shot("22b-reading")
+        rule.onAllNodes(hasScrollAction()).onFirst().performScrollToNode(hasContentDescription("رجوع"))
         rule.onNode(hasContentDescription("رجوع")).performClick()
         rule.waitForIdle()
         gate.complete(Unit)
