@@ -215,6 +215,42 @@ func bankSelftest() {
     check(mixed.questions.count == 5, "asking more than the pool gives the whole pool once")
 }
 
+/// The rules added in 1.3, on the same cases as android/app/src/androidTest/.../RulesTest.kt.
+func largeBookSelftest() {
+    let full = String(repeating: "نص ", count: 100)
+    // one full page among many empty ones once made a whole unit count as readable
+    let pages = (0..<28).map { $0 == 25 ? String(repeating: "نص ", count: 700) : "\($0)" }
+    check(BookRules.unreadPages(pages) == (0..<28).filter { $0 != 25 }, "each page is judged by itself")
+    check(BookRules.unreadPages([full, full]).isEmpty, "pages with text are read")
+    check(BookRules.pageList([20, 21, 22, 25, 27, 28]) == "20–22، 25، 27–28", "page numbers in runs")
+    check(ReviewRules.splitPages("[[page]]\nأ\n[[page]]\n[[page]]\nج", count: 3) == ["أ", "", "ج"], "a transcription split by page")
+    check(ReviewRules.splitPages("بلا علامات", count: 2) == nil, "a transcription without marks")
+
+    let text = (0..<4000).map { "كلمة\($0)" }.joined(separator: " ")
+    let messages = [["role": "system", "content": "s"],
+                    ["role": "user", "content": ReviewRules.userPrompt(subject: "العلوم", targets: ["أ"], text: text, avoid: [], grade: "السادس")]]
+    check(ReviewRules.textLength(messages) == text.unicodeScalars.count, "the text in a prompt is found")
+    var rng = SplitMix64(seed: 1)
+    let short = ReviewRules.shorten(messages, to: 6000, using: &rng)[1]["content"] ?? ""
+    check(short.unicodeScalars.count < 7000 && short.contains("1. أ") && short.contains("مقتطفات"), "a long text becomes excerpts")
+    check(short.suffix(1500).contains("كلمة3"), "the excerpts reach the text's end")
+    check(ReviewRules.shorten(messages, to: 100_000, using: &rng) == messages, "a short text is left alone")
+    check(short.contains("الصف: السادس"), "the class is in the prompt")
+
+    func passes(_ text: String, _ options: [String] = ["أ1", "ب1", "ج1", "د1"]) -> Bool {
+        ReviewRules.clean(["skill": "x", "text": text, "options": options, "answer": 0] as [String: Any], skills: ["x"], fallback: "x") != nil
+    }
+    for t in ["الشكل يوضح خلية نباتية، ما الجزء المشار إليه؟", "ما الذي يبينه الرسم التالي؟", "في الشكل، ما اسم العضية؟", "What does the figure below show?"] {
+        check(!passes(t), "refused, it needs a figure: \(t)")
+    }
+    for t in ["في الشكل الرباعي، ما مجموع قياسات الزوايا؟", "فيم تتشابه الخليتان من حيث الشكل؟", "ما موقع الهيليوم في الجدول الدوري؟", "ما صفات الصورة في المرآة المستوية؟"] {
+        check(passes(t), "kept: \(t)")
+    }
+    check(!passes("هل النبات كائن حي؟", ["صحيح", "خطأ", "غير معروف", "لا يمكن التحديد"]), "true, false and unknown are refused")
+    check(!passes("ما عاصمة المملكة؟", ["الرياض", "جدة", "أبها", "غير معروف"]), "«غير معروف» is refused")
+    check(passes("ما ناتج جمع العددين؟", ["عدد صحيح", "عدد كسري", "عدد سالب", "صفر"]), "«عدد صحيح» is an ordinary option")
+}
+
 func bankCheck(_ folder: String) {
     for track in [Track.tahsili, Track.qudurat] {
         let url = URL(fileURLWithPath: folder).appendingPathComponent("\(track.rawValue).json")
@@ -233,7 +269,7 @@ func bankCheck(_ folder: String) {
 }
 
 let args = CommandLine.arguments
-if args.contains("--review-selftest") { reviewSelftest(); skillStatsSelftest() }
+if args.contains("--review-selftest") { reviewSelftest(); skillStatsSelftest(); largeBookSelftest() }
 if args.contains("--bank-selftest") { bankSelftest() }
 if let i = args.firstIndex(of: "--bank-check"), i + 1 < args.count { bankCheck(args[i + 1]) }
 if args.count < 2 {

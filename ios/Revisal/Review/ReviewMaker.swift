@@ -74,21 +74,27 @@ enum ReviewMaker {
         if ai.linked.isEmpty {
             throw ReviewError("اربط مزوّد ذكاء اصطناعي من «الإعدادات» أولًا: Gemini مجاني ويكفي")
         }
-        guard var unit = src.unitId.flatMap({ id in book.units.first { $0.id == id } }) ?? book.units.randomElement() else {
+        guard let picked = src.unitId.flatMap({ id in book.units.first { $0.id == id } }) ?? book.units.randomElement() else {
             throw ReviewError("الوحدة غير موجودة")
         }
-        if src.unitId == nil { progress("الوحدة المختارة: \(unit.name)") }
+        if src.unitId == nil { progress("الوحدة المختارة: \(picked.name)") }
 
-        let text = try await unitText(book, unit, store: store, ai: ai, progress: progress)
+        let (text, note) = try await unitText(book, picked, store: store, progress: progress) { images in
+            try await ai.gemini(images, mime: "image/jpeg", prompt: ReviewRules.transcribePrompt,
+                                missing: "هذه الصفحات صور لا نص فيها، ويقرؤها Gemini وحده: اربط Gemini من «الإعدادات».")
+        }
+        guard var unit = store.unit(book.id, picked) else {
+            throw ReviewError("تغيّرت الوحدة أثناء قراءتها. ابدأ المراجعة من جديد.")
+        }
         let language = ReviewRules.language(of: text)
 
         if unit.skills.isEmpty {
             progress("أستخرج أقسام الوحدة ومهاراتها…")
-            let reply = try await ai.chat(ReviewRules.skillsMessages(subject: book.subject, text: text, language: language),
+            let reply = try await ai.chat(ReviewRules.skillsMessages(subject: book.subject, text: text, language: language, grade: book.grade),
                                           jsonMode: true, temperature: 0.2)
             unit.skills = ReviewRules.parseSkills(reply.text)
             if unit.skills.isEmpty { unit.skills = [language == "ar" ? "فهم المحتوى" : "Understanding the content"] }
-            store.recordUnit(book.id, unit)
+            store.recordSkills(book.id, unit)
         }
 
         let targets = src.weak == true
@@ -132,38 +138,58 @@ enum ReviewMaker {
 
         if items.isEmpty { throw ReviewError("لم يُكتب أي سؤال صالح. جرّب مرة أخرى أو مزوّدًا آخر.") }
         ReviewRules.balance(&items, seed: nil)
-        store.recordUnit(book.id, ReviewRules.record(items, in: unit))
+        store.recordAsked(book.id, unit, items)
         var set = ReviewSet(title: book.name + " · " + unit.name + (src.weak == true ? weakTitle : ""), source: src, questions: items)
         set.unitId = unit.id
+        set.note = note
         store.add(set)
         return set
     }
 
-    /// The unit's text, read once and kept: the PDF's own text, or Gemini's transcription of scanned pages.
+    /// The unit's text, read once and kept, and a note for the student when some pages could not be read. Only the
+    /// unit's own pages are read, whatever the size of the book: the PDF's text, and Gemini's transcription
+    /// (`transcribe`) of the pages that have none. Each transcribed page is kept, so it is never paid for twice.
     @MainActor
-    private static func unitText(_ book: Book, _ unit: Unit, store: Store, ai: AIClient,
-                                 progress: @escaping (String) -> Void) async throws -> String {
-        if let kept = store.unitText(unit.id), !kept.isEmpty { return kept }
+    static func unitText(_ book: Book, _ unit: Unit, store: Store, progress: @escaping (String) -> Void,
+                         transcribe: ([Data]) async throws -> String) async throws -> (text: String, note: String?) {
+        if let kept = store.checkedText(unit.id), !kept.isEmpty { return (kept, nil) }
         progress("أقرأ صفحات الوحدة…")
         let url = store.bookURL(book.id)
         let a = unit.pageFrom, b = unit.pageTo
-        let read = try await Task.detached(priority: .userInitiated) {
-            try BookText.text(url, from: a, to: b)
-        }.value
-        var text = read.text
-        if !read.readable {
-            progress("صفحات الوحدة صور: يقرؤها Gemini…")
-            let pdf = try await Task.detached(priority: .userInitiated) {
-                try BookText.subset(url, from: a, to: b)
-            }.value
-            text = try await ai.geminiPDF(pdf, prompt: ReviewRules.transcribePrompt)
-            if text.trimmingCharacters(in: .whitespacesAndNewlines).unicodeScalars.count < 200 {
-                throw ReviewError("لم يُستخرج نص كافٍ من صفحات هذه الوحدة")
-            }
+        var texts = try await Task.detached(priority: .userInitiated) { try BookText.pages(url, from: a, to: b) }.value
+        let unread = BookRules.unreadPages(texts)
+        var todo: [Int] = []
+        for i in unread {
+            if let kept = store.pageText(book.id, a + i) { texts[i] = kept } else { todo.append(i) }
         }
-        text = String(String.UnicodeScalarView(text.unicodeScalars.prefix(ReviewRules.maxText)))
-        store.saveUnitText(unit.id, text)
-        return text
+        var left = todo
+        var note: String?
+        do {
+            for start in stride(from: 0, to: todo.count, by: BookRules.imagesPerCall) {
+                let part = Array(todo[start..<min(start + BookRules.imagesPerCall, todo.count)])
+                let numbers = part.map { a + $0 }
+                progress("يقرأ Gemini الصفحات المصوّرة: \(BookRules.pageList(numbers))…")
+                let images = try await Task.detached(priority: .userInitiated) { try BookText.images(url, pages: numbers) }.value
+                let reply = try await transcribe(images)
+                if let split = ReviewRules.splitPages(reply, count: part.count) {
+                    for (i, page) in zip(part, split) {
+                        texts[i] = page
+                        store.savePageText(book.id, a + i, page)
+                    }
+                } else {
+                    texts[part[0]] = reply.replacingOccurrences(of: ReviewRules.pageMark, with: "")
+                }
+                left.removeAll(where: part.contains)
+            }
+        } catch let e as AIError {
+            // most of the unit is missing: no questions from the little that is left
+            if left.filter({ BookRules.tidy(texts[$0]).unicodeScalars.count < BookRules.emptyPage }).count * 2 > texts.count { throw e }
+            note = "لم تدخل في هذه الأسئلة صفحات بلا نص مقروء: \(BookRules.pageList(left.map { a + $0 })). " + e.message
+        }
+        let text = String(String.UnicodeScalarView(BookRules.tidy(texts.joined(separator: "\n")).unicodeScalars.prefix(ReviewRules.maxText)))
+        if text.unicodeScalars.count < (unread.isEmpty ? 60 : 200) { throw ReviewError("لم يُستخرج نص كافٍ من صفحات هذه الوحدة") }
+        store.saveUnitText(book.id, unit, text, whole: note == nil)
+        return (text, note)
     }
 
     /// One writing call for `targets`: keeps the questions that pass the checks and are not repeats of
@@ -174,7 +200,7 @@ enum ReviewMaker {
         let avoid = unit.stems + have.map { ReviewRules.norm($0.text) }
         let messages = [["role": "system", "content": ReviewRules.systemPrompt(ReviewRules.language(of: text))],
                         ["role": "user", "content": ReviewRules.userPrompt(subject: book.subject, targets: targets,
-                                                                           text: text, avoid: avoid)]]
+                                                                           text: text, avoid: avoid, grade: book.grade)]]
         let reply = try await ai.chat(messages, jsonMode: true, temperature: 0.7)
         used.append(reply.provider)
         var seen = Set(avoid)

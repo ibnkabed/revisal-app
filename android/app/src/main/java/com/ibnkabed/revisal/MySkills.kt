@@ -16,7 +16,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** The way into «مهاراتي» from a bank or a book. */
@@ -34,12 +33,12 @@ fun SkillsLink(open: () -> Unit) = ElevatedCard(Modifier.fillMaxWidth().clickabl
 fun MySkillsScreen(app: AppState, track: Track, bookId: String?, back: () -> Unit) {
     val store = app.store
     store.version
-    val scope = rememberCoroutineScope()
     val prefs = LocalContext.current.getSharedPreferences("revisal.ui", 0)
     var count by remember { mutableIntStateOf(prefs.getInt("${track.id}.count", ReviewRules.DEFAULT_COUNT)) }
-    var running by remember { mutableStateOf(false) }
-    var lines by remember { mutableStateOf(listOf<String>()) }
-    var error by remember { mutableStateOf<String?>(null) }
+    val place = "skills|${track.id}|$bookId"
+    val writing = app.writing(place)
+    val running = writing.running
+    OnScreen(app, place)
     var sections by remember { mutableStateOf(listOf<Pair<String, String>>()) }
     LaunchedEffect(track) {
         if (track != Track.CURRICULUM) sections = withContext(Dispatchers.IO) { app.banks.bank(track) }?.sections?.map { it.id to it.name } ?: emptyList()
@@ -53,16 +52,7 @@ fun MySkillsScreen(app: AppState, track: Track, bookId: String?, back: () -> Uni
         (used - all.map { it.first }.toSet()).sorted().map { it to if (track == Track.CURRICULUM) "وحدة محذوفة" else "أسئلة أخرى" }
     val anyWeak = stats.any { it.weak }
 
-    fun start(unitId: String?) {
-        running = true; error = null; lines = emptyList()
-        scope.launch {
-            try {
-                val set = ReviewMaker.make(ReviewSource(track, bookId, unitId, null, count, weak = true), store, app.ai, app.banks) { lines = lines + it }
-                lines = emptyList(); app.openSet = set.id
-            } catch (e: Exception) { error = e.message }
-            running = false
-        }
-    }
+    fun start(unitId: String?) = app.write(place, ReviewSource(track, bookId, unitId, null, count, weak = true))
     val weakButton: @Composable (String?) -> Unit = { unitId ->
         Button({ start(unitId) }, Modifier.fillMaxWidth(), enabled = !running && (track != Track.CURRICULUM || app.ai.linked.isNotEmpty())) {
             Icon(Icons.Filled.TrackChanges, null); Spacer(Modifier.width(6.dp)); Text("راجع مهاراتي الضعيفة")
@@ -71,7 +61,7 @@ fun MySkillsScreen(app: AppState, track: Track, bookId: String?, back: () -> Uni
 
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(back, enabled = !running) { Icon(Icons.Filled.ArrowForward, "رجوع") }
+            IconButton(back) { Icon(Icons.Filled.ArrowForward, "رجوع") }
             Text("مهاراتي", fontSize = 20.sp, fontWeight = FontWeight.Bold)
         }
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -88,7 +78,7 @@ fun MySkillsScreen(app: AppState, track: Track, bookId: String?, back: () -> Uni
                         })
                     }
                 }
-                item { ProgressLines(lines, running, error) }
+                item { ProgressLines(writing.lines, running, writing.error) }
                 items(places, key = { it.first }) { (id, name) ->
                     Panel {
                         Text(name, fontWeight = FontWeight.SemiBold)

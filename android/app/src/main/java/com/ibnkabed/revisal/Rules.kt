@@ -24,7 +24,14 @@ object ReviewRules {
     const val MAX_EXPLANATION = 900
     const val MAX_REFERENCE = 20000
 
-    const val TRANSCRIBE_PROMPT = "Transcribe all the text of these pages faithfully, in their original language and reading order. Plain text only, no commentary."
+    const val PAGE_MARK = "[[page]]"
+    const val TRANSCRIBE_PROMPT = "Each image is one page of a book. Transcribe all the text of every page faithfully, in its original language " +
+        "and reading order, in the order of the images. Before each page write a line holding only $PAGE_MARK, even when the page has no text. " +
+        "Plain text only, no commentary."
+
+    /** The transcription of `count` page images, one text each; null when the marks do not match the pages. */
+    fun splitPages(reply: String, count: Int): List<String>? =
+        reply.split(PAGE_MARK).drop(1).map { it.trim() }.takeIf { it.size == count }
 
     private val banned = Regex("(all of the above|none of the above|both a and b|جميع ما سبق|كل ما سبق|لا شيء مما سبق|جميع الإجابات|(أ|أ\\.) و ?(ب|ب\\.) معًا)", RegexOption.IGNORE_CASE)
 
@@ -35,14 +42,17 @@ object ReviewRules {
         return if (arabic >= latin) "ar" else "en"
     }
 
-    fun skillsMessages(subject: String, text: String, language: String): List<Pair<String, String>> {
+    /** The book's subject and class, at the head of a prompt. */
+    fun about(subject: String, grade: String) = (if (subject.isEmpty()) "" else "المادة: $subject.\n") +
+        (if (grade.isEmpty()) "" else "الصف: $grade. اجعل مستوى الأسئلة ومصطلحاتها مناسبًا لطالب هذا الصف.\n")
+
+    fun skillsMessages(subject: String, text: String, language: String, grade: String = ""): List<Pair<String, String>> {
         val labels = if (language == "ar") "بالعربية" else "in the language of the content (English for an English book)"
         val system = "أنت خبير مناهج سعودي. تقرأ جزءًا من كتاب مدرسي أو ملخص له وتستخرج أقسامه ومهاراته وأساليب الأسئلة التي تقيس فهمه، " +
             "بحسب طبيعة المادة نفسها: في اللغة مثلًا القواعد والمفردات والفهم القرائي والإملاء، وفي العلوم المفاهيم والتطبيق " +
             "وتفسير الظواهر، وفي الرياضيات أنواع المسائل، وهكذا. اكتب كل عنوان قصيرًا محددًا (لا يتجاوز 50 حرفًا) $labels، " +
             "من 4 إلى 20 عنوانًا تغطي الجزء كله بلا تكرار. " + "أعد JSON فقط: {\"skills\":[\"...\",\"...\"]}"
-        val head = if (subject.isEmpty()) "" else "المادة: $subject.\n"
-        return listOf("system" to system, "user" to head + "نص الصفحات:\n" + text)
+        return listOf("system" to system, "user" to about(subject, grade) + "نص الصفحات:\n" + text)
     }
 
     fun parseSkills(reply: String): List<String> {
@@ -68,14 +78,16 @@ object ReviewRules {
         val lang = if (language == "ar") "السؤال والبدائل بالعربية الفصحى السليمة" else "the question and its options in clear correct English, as in the book"
         return "أنت معلم سعودي خبير يكتب أسئلة مراجعة لطالب يريد التأكد من فهمه للمنهج، من الصفحات المعطاة فقط، من كتاب أو ملخص. " +
             "كل سؤال من نوع «اختر الإجابة الصحيحة»: $lang، وأربعة بدائل مختلفة ومعقولة وقصيرة، واحد منها فقط صحيح يقينًا، " +
-            "ولا «جميع ما سبق» ولا «لا شيء مما سبق». يقيس السؤال الفهم لا الحفظ الحرفي متى أمكن، ويُجاب من النص وحده. " +
+            "ولا «جميع ما سبق» ولا «لا شيء مما سبق». يقيس السؤال الفهم لا الحفظ الحرفي متى أمكن، ويُجاب من النص وحده، " +
+            "ولا تستعمل مصطلحًا لم يرد فيه. لا يرى الطالب إلا السؤال وبدائله، فلا تشر إلى شكل أو صورة أو رسم أو جدول أو رقم صفحة، " +
+            "ولا تكتب بدائل مثل «صحيح» و«خطأ» و«غير معروف» و«لا يمكن التحديد». " +
             "اكتب لكل سؤال المهارة التي يقيسها كما أُعطيت لك حرفيًا، ولا تكتب شرحًا: الطالب يطلبه بنفسه إن أراد. " +
             "أعد JSON فقط بهذا الشكل: " + "{\"questions\":[{\"skill\":\"...\",\"text\":\"...\",\"options\":[\"...\",\"...\",\"...\",\"...\"],\"answer\":0}]}" +
             " حيث answer رقم البديل الصحيح من 0 إلى 3."
     }
 
-    fun userPrompt(subject: String, targets: List<String>, text: String, avoid: List<String>): String {
-        var head = if (subject.isEmpty()) "" else "المادة: $subject.\n"
+    fun userPrompt(subject: String, targets: List<String>, text: String, avoid: List<String>, grade: String = ""): String {
+        var head = about(subject, grade)
         head += "اكتب ${if (targets.size == 1) "سؤالًا واحدًا" else "${targets.size} أسئلة"}، سؤالًا لكل سطر من هذه المهارات بالترتيب:\n"
         head += targets.mapIndexed { i, t -> "${i + 1}. $t" }.joinToString("\n")
         if (avoid.isNotEmpty()) {
@@ -103,15 +115,59 @@ object ReviewRules {
     /** Lower-cased, every run of non-word characters made one space. */
     fun norm(s: String) = s.lowercase().replace(Regex("[^\\p{L}\\p{N}_]+"), " ").trim()
 
+    private val figure = Regex("(الشكل|الصورة|الرسم|الرسم البياني|المخطط|الجدول|الخريطة)\\s+(التالي|التالية|الآتي|الآتية|المجاور|المجاورة|المقابل|المقابلة|أدناه|أعلاه|السابق|السابقة|المرفق|المرفقة|الموضح|الموضحة|يوضح|توضح|يبين|تبين|يمثل|تمثل)" +
+        "|^(في|من)\\s+(الشكل|الصورة|الرسم)\\s*[،,:]|^(من خلال|حسب|وفق)\\s+(الشكل|الصورة|الرسم)(?!\\p{L})|\\b(figure|diagram|picture|image|chart|table)\\s+(below|above|shows|shown)\\b|\\b(in|from) the (figure|diagram|picture|image)\\b", RegexOption.IGNORE_CASE)
+    /** Whether a stem points at a figure or a table: the student sees none. */
+    fun needsFigure(text: String) = figure.containsMatchIn(text)
+
+    private val noAnswer = setOf("غير معروف", "لا أعرف", "لا يمكن التحديد", "لا يمكن تحديد ذلك", "لا يمكن تحديده", "unknown", "not sure", "cannot be determined")
+    /** Options that ask for no understanding: «غير معروف», or «صحيح» beside «خطأ». */
+    fun weakOptions(options: List<String>): Boolean {
+        val n = options.map(::norm)
+        return n.any { it in noAnswer } || ("خطأ" in n && ("صحيح" in n || "صح" in n)) || ("true" in n && "false" in n)
+    }
+
+    /** What comes before the pages' text in every prompt that carries it. */
+    private val textMarks = listOf("نص الصفحات:\n", "\n\nالنص:\n", "في حدود مستوى الطالب:\n")
+    const val SMALLEST_TEXT = 2500
+    private const val EXCERPT = 1500
+
+    private fun textStart(messages: List<Pair<String, String>>): Int? {
+        val user = messages.lastOrNull()?.second ?: return null
+        return textMarks.firstNotNullOfOrNull { m -> user.indexOf(m).takeIf { it >= 0 }?.let { it + m.length } }
+    }
+
+    /** The length of the pages' text in a prompt; 0 when it carries none. */
+    fun textLength(messages: List<Pair<String, String>>) = textStart(messages)?.let { messages.last().second.length - it } ?: 0
+
+    /** The prompt with excerpts from the whole text, at most `limit` characters, for a provider that takes no more. */
+    fun shorten(messages: List<Pair<String, String>>, limit: Int, rng: Random = Random.Default): List<Pair<String, String>> {
+        val start = textStart(messages) ?: return messages
+        val (role, user) = messages.last()
+        val text = user.substring(start)
+        if (text.length <= limit) return messages
+        return messages.dropLast(1) + (role to user.substring(0, start) +
+            "(هذه مقتطفات من النص كله لطوله، فلا تعدّ غياب معلومة عنها خطأ)\n" + excerpts(text, limit, rng))
+    }
+
+    /** Pieces taken evenly from the whole text, each at a random place of its share, so another review sees others. */
+    fun excerpts(text: String, limit: Int, rng: Random = Random.Default): String {
+        if (text.length <= limit) return text
+        val n = maxOf(limit / EXCERPT, 1)
+        val size = limit / n
+        val share = text.length / n
+        return (0 until n).joinToString("\n…\n") { i -> (i * share + rng.nextInt(share - size + 1)).let { text.substring(it, it + size) } }
+    }
+
     /** One question from the provider's JSON, or null when it fails the local checks (the same as on the iPhone). */
     fun clean(raw: Any?, skills: List<String>, fallback: String): ReviewQuestion? {
         val d = raw as? JSONObject ?: return null
         val text = squash(pyString(d.opt("text")))
-        if (text.codePointCount(0, text.length) !in 5..300) return null
+        if (text.codePointCount(0, text.length) !in 5..300 || needsFigure(text)) return null
         val list = d.optJSONArray("options") ?: return null
         val options = (0 until list.length()).map { squash(pyString(list.opt(it))) }
         if (options.size != 4 || options.any { it.isEmpty() || it.codePointCount(0, it.length) > 120 } ||
-            options.map(::norm).toSet().size != 4 || options.any { banned.containsMatchIn(it) }) return null
+            options.map(::norm).toSet().size != 4 || options.any { banned.containsMatchIn(it) } || weakOptions(options)) return null
         val answer = answerIndex(d.opt("answer")) ?: return null
         val asked = squash(pyString(d.opt("skill")))
         val skill = skills.firstOrNull { norm(it) == norm(asked) } ?: fallback
@@ -300,7 +356,21 @@ object BookRules {
         return text.replace(Regex("\\n{3,}"), "\n\n").replace(Regex("[ \\t]+"), " ").trim()
     }
 
-    fun isReadable(text: String, pages: Int) = text.codePointCount(0, text.length) >= MIN_CHARS_PER_PAGE * pages * 0.5
+    /** Under this a page holds nothing to ask about: a page number, a running title. */
+    const val EMPTY_PAGE = 40
+    /** Page images sent to Gemini in one call. */
+    const val IMAGES_PER_CALL = 10
+
+    /** Which of the pages (by index) have almost no text of their own: scanned, or drawn as shapes. Judged page by
+     *  page, because one full page would hide many empty ones in a unit's total. */
+    fun unreadPages(pages: List<String>) = pages.indices.filter { tidy(pages[it]).length < MIN_CHARS_PER_PAGE }
+
+    /** Page numbers as the student reads them: «20–23، 27». */
+    fun pageList(pages: List<Int>): String {
+        val runs = mutableListOf<IntArray>()
+        for (p in pages.sorted()) if (runs.isNotEmpty() && runs.last()[1] == p - 1) runs.last()[1] = p else runs += intArrayOf(p, p)
+        return runs.joinToString("، ") { if (it[0] == it[1]) "${it[0]}" else "${it[0]}–${it[1]}" }
+    }
 }
 
 /** The question banks: every question once before any comes again, skills taking turns (ios/Revisal/Bank/Bank.swift). */

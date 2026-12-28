@@ -49,32 +49,26 @@ data class SectionTheme(val name: String, val color: Color, val icon: ImageVecto
 
 /** Answering a review one question at a time, then its result; «حدّث» and «أعد أخطائي». */
 @Composable
-fun RunScreen(app: AppState, startId: String, close: () -> Unit) {
+fun RunScreen(app: AppState, setId: String, close: () -> Unit) {
     val store = app.store
     store.version
-    val scope = rememberCoroutineScope()
-    var setId by remember { mutableStateOf(startId) }
-    var index by remember { mutableIntStateOf(0) }
-    var refreshing by remember { mutableStateOf(false) }
-    var lines by remember { mutableStateOf(listOf<String>()) }
-    var error by remember { mutableStateOf<String?>(null) }
+    var index by remember(setId) { mutableIntStateOf(0) }
+    val place = "run|$setId"
+    val writing = app.writing(place)
+    val refreshing = writing.running
+    val error = writing.error
+    OnScreen(app, place)
     val set = store.reviewSet(setId)
 
     fun refresh() {
-        val source = set?.source ?: return
-        refreshing = true; error = null; lines = emptyList()
-        scope.launch {
-            try { val fresh = ReviewMaker.make(source, store, app.ai, app.banks) { lines = lines + it }; index = 0; lines = emptyList(); setId = fresh.id }
-            catch (e: Exception) { error = e.message }
-            refreshing = false
-        }
+        app.write(place, set?.source ?: return)
     }
 
     fun retry() {
         val s = set ?: return
         if (s.missed.isEmpty()) return
         val next = ReviewSet(title = s.title + if (s.isRetry) "" else ReviewSet.RETRY_SUFFIX, source = s.source, questions = ReviewRules.balanceKeepingFixed(s.missed), unitId = s.unitId)
-        store.add(next); index = 0; setId = next.id
+        store.add(next); app.openSet = next.id
     }
 
     Scaffold(topBar = {
@@ -86,7 +80,7 @@ fun RunScreen(app: AppState, startId: String, close: () -> Unit) {
     }) { pad ->
         Box(Modifier.padding(pad).fillMaxSize()) {
             when {
-                refreshing || error != null -> Column(Modifier.padding(16.dp)) { ProgressLines(lines, refreshing, error) }
+                refreshing || error != null -> Column(Modifier.padding(16.dp)) { ProgressLines(writing.lines, refreshing, error) }
                 set == null -> Text("المراجعة غير موجودة", Modifier.align(Alignment.Center))
                 set.finishedAt != null -> ResultView(app, set, ::retry, ::refresh)
                 else -> QuestionPage(app, set, index, store.explainEach, { index = it }) { store.finish(set.id) }
@@ -104,6 +98,7 @@ fun QuestionPage(app: AppState, set: ReviewSet, index: Int, explain: Boolean, go
     val scope = rememberCoroutineScope()
     fun next() { if (i + 1 < set.questions.size) go(i + 1) else finish() }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        if (i == 0) set.note?.let { Note(it) }
         LinearProgressIndicator({ (i + if (chosen == null) 0 else 1).toFloat() / set.questions.size }, Modifier.fillMaxWidth(), color = theme.color)
         ElevatedCard(shape = RoundedCornerShape(20.dp)) {
             Box(Modifier.fillMaxWidth().height(5.dp).background(theme.color))
@@ -245,6 +240,12 @@ fun Feedback(right: Boolean, answer: String, letter: String, explanation: String
     }
 }
 
+/** What the student should know about these questions. */
+@Composable
+fun Note(text: String) = Row(Modifier.fillMaxWidth().background(Color(0xFFEF6C00).copy(alpha = 0.12f), RoundedCornerShape(12.dp)).padding(12.dp)) {
+    Icon(Icons.Filled.Info, null, tint = Color(0xFFEF6C00)); Spacer(Modifier.width(8.dp)); Text(text, fontSize = 14.sp)
+}
+
 /** The score, then every question with the student's choice and the right answer. */
 @Composable
 fun ResultView(app: AppState, set: ReviewSet, retry: () -> Unit, refresh: () -> Unit) {
@@ -262,6 +263,7 @@ fun ResultView(app: AppState, set: ReviewSet, retry: () -> Unit, refresh: () -> 
                 TextButton(refresh) { Icon(Icons.Filled.Refresh, null); Text(if (set.source.track == Track.CURRICULUM) "حدّث: أسئلة جديدة" else "حدّث: أسئلة أخرى من البنك") }
             }
         }
+        set.note?.let { item { Note(it) } }
         if (skills.size > 1) item {
             Panel {
                 Text("حسب المهارة", fontWeight = FontWeight.SemiBold)
@@ -322,7 +324,7 @@ fun ExplainBox(app: AppState, q: ReviewQuestion, chosen: Int?, track: Track, uni
                         val image = q.image?.let { name -> app.banks.image(name)?.let { it to name.substringAfterLast('.').lowercase() } }
                         val messages = ReviewRules.explainMessages(q, chosen, track, image != null, unitId?.let { app.store.unitText(it) })
                         val reply = if (image != null) {
-                            app.ai.gemini(image.first, mapOf("png" to "image/png", "webp" to "image/webp")[image.second] ?: "image/jpeg",
+                            app.ai.gemini(listOf(image.first), mapOf("png" to "image/png", "webp" to "image/webp")[image.second] ?: "image/jpeg",
                                 messages.joinToString("\n\n") { it.second }, "في هذا السؤال شكل يراه Gemini وحده: اربط Gemini من «الإعدادات» ليشرحه.")
                         } else app.ai.chat(messages, false, emptySet(), 0.3).first
                         val text = ReviewRules.cleanExplanation(reply)

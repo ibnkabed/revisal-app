@@ -77,6 +77,7 @@ struct RunView: View {
         ReviewRules.balanceKeepingFixed(&again, seed: nil)
         var next = ReviewSet(title: set.title + (set.isRetry ? "" : ReviewSet.retrySuffix), source: set.source, questions: again)
         next.unitId = set.unitId
+        next.note = set.note
         store.add(next)
         index = 0
         setId = next.id
@@ -99,6 +100,7 @@ struct QuestionPage: View {
         let theme = SectionTheme.of(q.section, track: set.source.track)
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
+                if i == 0, let note = set.note { NoteLabel(text: note) }
                 ProgressView(value: Double(i + (chosen == nil ? 0 : 1)), total: Double(set.questions.count))
                     .tint(theme.color)
                 VStack(alignment: .leading, spacing: 16) {
@@ -151,6 +153,16 @@ struct QuestionPage: View {
         } else {
             onFinish()
         }
+    }
+}
+
+/// What the student should know about these questions: pages that could not be read.
+struct NoteLabel: View {
+    let text: String
+
+    var body: some View {
+        Label(text, systemImage: "info.circle").font(.callout).foregroundColor(.orange)
+            .fixedSize(horizontal: false, vertical: true)
     }
 }
 
@@ -264,6 +276,7 @@ struct ResultView: View {
                           systemImage: "arrow.clockwise")
                 }
             }
+            if let note = set.note { Section { NoteLabel(text: note) } }
             if !skillLines.isEmpty {
                 Section("حسب المهارة") {
                     ForEach(skillLines) { line in
@@ -411,7 +424,7 @@ struct ExplainBox: View {
                 let reply: String
                 if let image {
                     let prompt = messages.map { $0["content"] ?? "" }.joined(separator: "\n\n")
-                    reply = try await ai.gemini(image.data, mime: ["png": "image/png", "webp": "image/webp"][image.ext] ?? "image/jpeg", prompt: prompt,
+                    reply = try await ai.gemini([image.data], mime: ["png": "image/png", "webp": "image/webp"][image.ext] ?? "image/jpeg", prompt: prompt,
                                                 missing: "في هذا السؤال شكل يراه Gemini وحده: اربط Gemini من «الإعدادات» ليشرحه.")
                 } else {
                     reply = try await ai.chat(messages, jsonMode: false, temperature: 0.3).text

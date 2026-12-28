@@ -24,8 +24,16 @@ enum ReviewRules {
     static let maxSkills = 24
     static let maxSkillLength = 60
 
-    static let transcribePrompt = "Transcribe all the text of these pages faithfully, in their original "
-        + "language and reading order. Plain text only, no commentary."
+    static let pageMark = "[[page]]"
+    static let transcribePrompt = "Each image is one page of a book. Transcribe all the text of every page faithfully, in its original language "
+        + "and reading order, in the order of the images. Before each page write a line holding only \(pageMark), even when the page has no text. "
+        + "Plain text only, no commentary."
+
+    /// The transcription of `count` page images, one text each; nil when the marks do not match the pages.
+    static func splitPages(_ reply: String, count: Int) -> [String]? {
+        let parts = reply.components(separatedBy: pageMark).dropFirst().map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        return parts.count == count ? parts : nil
+    }
 
     private static let banned = #"(all of the above|none of the above|both a and b|جميع ما سبق|كل ما سبق|لا شيء مما سبق|جميع الإجابات|(أ|أ\.) و ?(ب|ب\.) معًا)"#
 
@@ -47,16 +55,21 @@ enum ReviewRules {
     // MARK: the unit's skills
 
     /// Asks for the unit's own sections, skills and question styles: every curriculum has its own way.
-    static func skillsMessages(subject: String, text: String, language: String) -> [[String: String]] {
+    static func skillsMessages(subject: String, text: String, language: String, grade: String = "") -> [[String: String]] {
         let labels = language == "ar" ? "بالعربية" : "in the language of the content (English for an English book)"
         let system = "أنت خبير مناهج سعودي. تقرأ جزءًا من كتاب مدرسي أو ملخص له وتستخرج أقسامه ومهاراته وأساليب الأسئلة التي تقيس فهمه، "
             + "بحسب طبيعة المادة نفسها: في اللغة مثلًا القواعد والمفردات والفهم القرائي والإملاء، وفي العلوم المفاهيم والتطبيق "
             + "وتفسير الظواهر، وفي الرياضيات أنواع المسائل، وهكذا. اكتب كل عنوان قصيرًا محددًا (لا يتجاوز 50 حرفًا) \(labels)، "
             + "من 4 إلى 20 عنوانًا تغطي الجزء كله بلا تكرار. "
             + #"أعد JSON فقط: {"skills":["...","..."]}"#
-        let head = subject.isEmpty ? "" : "المادة: \(subject).\n"
         return [["role": "system", "content": system],
-                ["role": "user", "content": head + "نص الصفحات:\n" + text]]
+                ["role": "user", "content": about(subject, grade) + "نص الصفحات:\n" + text]]
+    }
+
+    /// The book's subject and class, at the head of a prompt.
+    static func about(_ subject: String, _ grade: String) -> String {
+        (subject.isEmpty ? "" : "المادة: \(subject).\n")
+            + (grade.isEmpty ? "" : "الصف: \(grade). اجعل مستوى الأسئلة ومصطلحاتها مناسبًا لطالب هذا الصف.\n")
     }
 
     /// The skills from the provider's reply: trimmed, short, no repeats, at most maxSkills.
@@ -97,7 +110,9 @@ enum ReviewRules {
             : "the question and its options in clear correct English, as in the book"
         return "أنت معلم سعودي خبير يكتب أسئلة مراجعة لطالب يريد التأكد من فهمه للمنهج، من الصفحات المعطاة فقط، من كتاب أو ملخص. "
             + "كل سؤال من نوع «اختر الإجابة الصحيحة»: \(lang)، وأربعة بدائل مختلفة ومعقولة وقصيرة، واحد منها فقط صحيح يقينًا، "
-            + "ولا «جميع ما سبق» ولا «لا شيء مما سبق». يقيس السؤال الفهم لا الحفظ الحرفي متى أمكن، ويُجاب من النص وحده. "
+            + "ولا «جميع ما سبق» ولا «لا شيء مما سبق». يقيس السؤال الفهم لا الحفظ الحرفي متى أمكن، ويُجاب من النص وحده، "
+            + "ولا تستعمل مصطلحًا لم يرد فيه. لا يرى الطالب إلا السؤال وبدائله، فلا تشر إلى شكل أو صورة أو رسم أو جدول أو رقم صفحة، "
+            + "ولا تكتب بدائل مثل «صحيح» و«خطأ» و«غير معروف» و«لا يمكن التحديد». "
             + "اكتب لكل سؤال المهارة التي يقيسها كما أُعطيت لك حرفيًا، ولا تكتب شرحًا: الطالب يطلبه بنفسه إن أراد. "
             + "أعد JSON فقط بهذا الشكل: "
             + #"{"questions":[{"skill":"...","text":"...","options":["...","...","...","..."],"answer":0}]}"#
@@ -105,8 +120,8 @@ enum ReviewRules {
     }
 
     /// One question for each target skill (a skill listed twice gets two different questions).
-    static func userPrompt(subject: String, targets: [String], text: String, avoid: [String]) -> String {
-        var head = subject.isEmpty ? "" : "المادة: \(subject).\n"
+    static func userPrompt(subject: String, targets: [String], text: String, avoid: [String], grade: String = "") -> String {
+        var head = about(subject, grade)
         head += "اكتب \(targets.count == 1 ? "سؤالًا واحدًا" : "\(targets.count) أسئلة")، سؤالًا لكل سطر من هذه المهارات بالترتيب:\n"
         head += targets.enumerated().map { "\($0.offset + 1). \($0.element)" }.joined(separator: "\n")
         if !avoid.isEmpty {
@@ -154,7 +169,66 @@ enum ReviewRules {
         return out + "\""
     }
 
+    // MARK: a text longer than a provider takes
+
+    /// What comes before the pages' text in every prompt that carries it.
+    private static let textMarks = ["نص الصفحات:\n", "\n\nالنص:\n", "في حدود مستوى الطالب:\n"]
+    static let smallestText = 2500
+    private static let excerpt = 1500
+
+    private static func textStart(_ messages: [[String: String]]) -> String.Index? {
+        guard let user = messages.last?["content"] else { return nil }
+        for mark in textMarks { if let r = user.range(of: mark) { return r.upperBound } }
+        return nil
+    }
+
+    /// The length of the pages' text in a prompt; 0 when it carries none.
+    static func textLength(_ messages: [[String: String]]) -> Int {
+        guard let user = messages.last?["content"], let start = textStart(messages) else { return 0 }
+        return user[start...].unicodeScalars.count
+    }
+
+    /// The prompt with excerpts from the whole text, at most `limit` characters, for a provider that takes no more.
+    static func shorten<G: RandomNumberGenerator>(_ messages: [[String: String]], to limit: Int, using rng: inout G) -> [[String: String]] {
+        guard var last = messages.last, let user = last["content"], let start = textStart(messages),
+              textLength(messages) > limit else { return messages }
+        last["content"] = user[..<start] + "(هذه مقتطفات من النص كله لطوله، فلا تعدّ غياب معلومة عنها خطأ)\n"
+            + excerpts(String(user[start...]), limit: limit, using: &rng)
+        return messages.dropLast() + [last]
+    }
+
+    /// Pieces taken evenly from the whole text, each at a random place of its share, so another review sees others.
+    static func excerpts<G: RandomNumberGenerator>(_ text: String, limit: Int, using rng: inout G) -> String {
+        let all = Array(text.unicodeScalars)
+        if all.count <= limit { return text }
+        let n = max(limit / excerpt, 1)
+        let size = limit / n, share = all.count / n
+        return (0..<n).map { i -> String in
+            let at = i * share + Int.random(in: 0...(share - size), using: &rng)
+            return String(String.UnicodeScalarView(all[at..<(at + size)]))
+        }.joined(separator: "\n…\n")
+    }
+
     // MARK: parsing and checks
+
+    private static let figure = #"(الشكل|الصورة|الرسم|الرسم البياني|المخطط|الجدول|الخريطة)\s+(التالي|التالية|الآتي|الآتية|المجاور|المجاورة|المقابل|المقابلة|أدناه|أعلاه|السابق|السابقة|المرفق|المرفقة|الموضح|الموضحة|يوضح|توضح|يبين|تبين|يمثل|تمثل)"#
+        + #"|^(في|من)\s+(الشكل|الصورة|الرسم)\s*[،,:]|^(من خلال|حسب|وفق)\s+(الشكل|الصورة|الرسم)(?!\p{L})"#
+        + #"|\b(figure|diagram|picture|image|chart|table)\s+(below|above|shows|shown)\b|\b(in|from) the (figure|diagram|picture|image)\b"#
+
+    /// Whether a stem points at a figure or a table: the student sees none.
+    static func needsFigure(_ text: String) -> Bool {
+        Pattern.firstMatch(figure, in: text, options: [.caseInsensitive]) != nil
+    }
+
+    private static let noAnswer: Set<String> = ["غير معروف", "لا أعرف", "لا يمكن التحديد", "لا يمكن تحديد ذلك", "لا يمكن تحديده",
+                                                "unknown", "not sure", "cannot be determined"]
+
+    /// Options that ask for no understanding: «غير معروف», or «صحيح» beside «خطأ».
+    static func weakOptions(_ options: [String]) -> Bool {
+        let n = Set(options.map(norm))
+        return !n.isDisjoint(with: noAnswer) || (n.contains("خطأ") && (n.contains("صحيح") || n.contains("صح")))
+            || (n.contains("true") && n.contains("false"))
+    }
 
     /// The provider's reply as a JSON object: ``` fences removed; else the outermost {...}; else empty.
     static func parseJSON(_ reply: String) -> [String: Any] {
@@ -184,13 +258,14 @@ enum ReviewRules {
     static func clean(_ raw: Any, skills: [String], fallback: String) -> ReviewQuestion? {
         guard let d = raw as? [String: Any] else { return nil }
         let text = squash(pyString(d["text"]))
-        guard (5...300).contains(text.unicodeScalars.count) else { return nil }
+        guard (5...300).contains(text.unicodeScalars.count), !needsFigure(text) else { return nil }
 
         guard let list = d["options"] as? [Any] else { return nil }
         let options = list.map { squash(pyString($0)) }
         guard options.count == 4,
               !options.contains(where: { $0.isEmpty || $0.unicodeScalars.count > 120 }),
               Set(options.map(norm)).count == 4,
+              !weakOptions(options),
               !options.contains(where: { Pattern.firstMatch(banned, in: $0, options: [.caseInsensitive]) != nil })
         else { return nil }
 

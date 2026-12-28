@@ -11,6 +11,7 @@ struct SettingsView: View {
     @State private var shared: SharedFile?
     @State private var restoring = false
     @State private var backupMessage: String?
+    @State private var backingUp = false
     @State private var confirmRestore: URL?
 
     private var appVersion: String {
@@ -41,10 +42,9 @@ struct SettingsView: View {
 
                 Section {
                     Button {
-                        do {
-                            shared = SharedFile(url: try store.exportBackup())
-                        } catch {
-                            backupMessage = error.localizedDescription
+                        backup("أجمع بياناتك وكتبك في ملف واحد…") {
+                            shared = SharedFile(url: try await store.exportBackup())
+                            return nil
                         }
                     } label: {
                         Label("انسخ بياناتك احتياطًا", systemImage: "externaldrive.badge.icloud")
@@ -55,7 +55,10 @@ struct SettingsView: View {
                         Label("استعد نسخة احتياطية", systemImage: "arrow.counterclockwise")
                     }
                     if let backupMessage {
-                        Text(backupMessage).font(.callout)
+                        HStack(spacing: 8) {
+                            if backingUp { ProgressView() }
+                            Text(backupMessage).font(.callout)
+                        }
                     }
                 } header: {
                     Text("بياناتك")
@@ -89,16 +92,29 @@ struct SettingsView: View {
                                 titleVisibility: .visible) {
                 Button("استعدها", role: .destructive) {
                     if let url = confirmRestore {
-                        do {
-                            try store.restoreBackup(url)
-                            backupMessage = "استُعيدت النسخة الاحتياطية."
-                        } catch {
-                            backupMessage = error.localizedDescription
+                        backup("أستعيد النسخة الاحتياطية…") {
+                            try await store.restoreBackup(url)
+                            return "استُعيدت النسخة الاحتياطية."
                         }
                     }
                     confirmRestore = nil
                 }
                 Button("إلغاء", role: .cancel) { confirmRestore = nil }
+            }
+        }
+    }
+
+    /// Writes or restores a backup; `work` returns the line to show at the end.
+    private func backup(_ line: String, _ work: @escaping @MainActor () async throws -> String?) {
+        if backingUp { return }
+        backingUp = true
+        backupMessage = line
+        Task {
+            defer { backingUp = false }
+            do {
+                backupMessage = try await work()
+            } catch {
+                backupMessage = error.localizedDescription
             }
         }
     }

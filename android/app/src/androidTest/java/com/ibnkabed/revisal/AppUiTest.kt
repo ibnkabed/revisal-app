@@ -14,13 +14,18 @@ import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextReplacement
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import org.json.JSONArray
 import org.json.JSONObject
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.FixMethodOrder
@@ -66,7 +71,15 @@ class AppUiTest {
             }
             return reply to "gemini"
         }
-        override suspend fun gemini(file: ByteArray, mime: String, prompt: String, missing: String) = "The figure shows the answer."
+        /** The pages Gemini was asked to read, and what they weighed. */
+        var pagesRead = 0
+        var biggestCall = 0
+        override suspend fun gemini(files: List<ByteArray>, mime: String, prompt: String, missing: String): String {
+            if (prompt != ReviewRules.TRANSCRIBE_PROMPT) return "The figure shows the answer."
+            pagesRead += files.size
+            biggestCall = maxOf(biggestCall, files.sumOf { it.size })
+            return files.joinToString("\n") { ReviewRules.PAGE_MARK + "\nA page read from its image: plants make their food by photosynthesis, using light, water and the air around them, and store it as sugar and starch." }
+        }
     }
 
     @Before fun open() {
@@ -179,7 +192,7 @@ class AppUiTest {
         }
         val store = (ctx.applicationContext as RevisalApp).state.store
         var added: Result<Book>? = null
-        InstrumentationRegistry.getInstrumentation().runOnMainSync { added = runCatching { store.addBook(ctx, Uri.fromFile(pdf), "Science.pdf") } }
+        added = runCatching { onMain { store.addBook(ctx, Uri.fromFile(pdf), "Science.pdf") } }
         assertTrue("the book is added: ${added?.exceptionOrNull()}", added?.isSuccess == true)
         tap("المنهج")
         waitFor("Science", 5_000); shot("12-curriculum-book")    // shows at once, without reopening the app
@@ -214,6 +227,81 @@ class AppUiTest {
         tap("إغلاق")
         rule.onNode(hasContentDescription("رجوع")).performClick()
         InstrumentationRegistry.getInstrumentation().runOnMainSync { (ctx.applicationContext as RevisalApp).state.bookId = null }
+    }
+
+    private fun <T> onMain(f: suspend () -> T): T = runBlocking(Dispatchers.Main) { f() }
+
+    /**
+     * A school book as its publisher offers it: 300 MB, far more than the app's memory. It is kept whole, only the
+     * chosen unit is read, only its pages without text go to Gemini and never twice, and a backup carries it all.
+     */
+    @Test fun test5_LargeBook() {
+        val file = File(ctx.cacheDir, "Large.pdf").also { LargePdf.write(it, pages = 200, imageBytes = 1_500_000) }
+        val app = (ctx.applicationContext as RevisalApp).state
+        val store = app.store
+        val size = file.length()
+        val times = StringBuilder("heap ${Runtime.getRuntime().maxMemory() / 1_000_000} MB, book ${size / 1_000_000} MB\n")
+        fun <T> timed(what: String, f: () -> T): T { val t = System.currentTimeMillis(); return f().also { times.append("$what: ${(System.currentTimeMillis() - t) / 1000.0} s\n") } }
+        assertTrue("larger than the memory", size > 290_000_000 && size > Runtime.getRuntime().maxMemory())
+
+        tap("المنهج")
+        InstrumentationRegistry.getInstrumentation().runOnMainSync { app.addBook(ctx, Uri.fromFile(file), "Large.pdf") }
+        timed("add") { rule.waitUntil(180_000) { !app.writing("add").running } }
+        assertNull(app.writing("add").error)
+        file.delete()
+        val book = store.books.first { it.name == "Large" }
+        assertEquals(200, book.pages); assertEquals(size, store.bookFile(book.id).length())
+        waitFor("Large"); shot("20-large-book")
+
+        // the unit is added by typing its pages; pages divisible by 3 have text, the others are drawn
+        tap("Large", substring = true)
+        waitFor("الكتاب محفوظ كاملًا"); shot("21-large-book-units")
+        tap("أضف وحدة")
+        rule.onNode(hasText("من صفحة")).performTextReplacement("120")
+        rule.onNode(hasText("إلى صفحة")).performTextReplacement("131")
+        shot("22-unit-pages"); tap("احفظ")
+        val unit = store.book(book.id)!!.units.single()
+        assertEquals(120 to 131, unit.pageFrom to unit.pageTo)
+
+        // the review goes on when the student leaves the book
+        tap("ابدأ المراجعة")
+        rule.onNode(hasContentDescription("رجوع")).performClick()
+        timed("first review") { rule.waitUntil(300_000) { !app.writing("book|${book.id}").running } }
+        assertNull(app.writing("book|${book.id}").error)
+        assertEquals("only the unit's pages without text", 8, fake.pagesRead)
+        assertTrue("a small request: ${fake.biggestCall}", fake.biggestCall < 8_000_000)
+        assertEquals(10, store.history(Track.CURRICULUM, book.id).single().questions.size)
+        tap("Large", substring = true)
+        waitFor("اكتملت المراجعة"); shot("23-finished-away")
+        val text = store.checkedText(unit.id)!!
+        assertTrue("page 120's own text, then page 121's image", text.indexOf("Page 120 ") in 0 until text.indexOf("A page read from its image"))
+
+        // another unit over the same pages pays for the new ones only
+        onMain { store.addUnit(book.id, "Second", 125, 134) }
+        val second = store.book(book.id)!!.units.last()
+        timed("second review") { onMain { ReviewMaker.make(ReviewSource(Track.CURRICULUM, book.id, second.id, null, 2), store, fake, app.banks) {} } }
+        assertEquals(8 + 2, fake.pagesRead)
+
+        val backup = timed("backup") { onMain { store.exportBackup(File(ctx.cacheDir, "backup-test")) } }
+        onMain { store.deleteBook(book.id) }
+        assertTrue(!store.bookFile(book.id).exists())
+        timed("restore") { onMain { store.restoreBackup(ctx, Uri.fromFile(backup)) } }
+        assertEquals(size, store.bookFile(book.id).length()); assertEquals(2, store.book(book.id)!!.units.size)
+
+        // a broken backup changes nothing
+        val broken = File(ctx.cacheDir, "broken.zip").apply { outputStream().use { o -> backup.inputStream().use { i -> o.write(ByteArray(5_000_000).also { i.read(it) }) } } }
+        assertTrue(runCatching { onMain { store.restoreBackup(ctx, Uri.fromFile(broken)) } }.isFailure)
+        assertEquals(size, store.bookFile(book.id).length()); assertNotNull(store.book(book.id))
+        backup.delete(); broken.delete()
+
+        // deleting asks first
+        InstrumentationRegistry.getInstrumentation().runOnMainSync { app.bookId = book.id }
+        rule.onNode(hasContentDescription("احذف الكتاب")).performClick(); shot("24-delete-book")
+        assertNotNull(store.book(book.id))
+        tap("احذف الكتاب")
+        rule.waitUntil(5_000) { store.book(book.id) == null }
+        assertTrue(!store.bookFile(book.id).exists())
+        File(ctx.getExternalFilesDir(null), "uitest/large-book.txt").writeText(times.toString())
     }
 
     @Test fun test4_Settings() {
