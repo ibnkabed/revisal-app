@@ -51,7 +51,7 @@ object ReviewRules {
         val system = "أنت خبير مناهج سعودي. تقرأ جزءًا من كتاب مدرسي أو ملخص له وتستخرج أقسامه ومهاراته وأساليب الأسئلة التي تقيس فهمه، " +
             "بحسب طبيعة المادة نفسها: في اللغة مثلًا القواعد والمفردات والفهم القرائي والإملاء، وفي العلوم المفاهيم والتطبيق " +
             "وتفسير الظواهر، وفي الرياضيات أنواع المسائل، وهكذا. اكتب كل عنوان قصيرًا محددًا (لا يتجاوز 50 حرفًا) $labels، " +
-            "من 4 إلى 20 عنوانًا تغطي الجزء كله بلا تكرار. " + "أعد JSON فقط: {\"skills\":[\"...\",\"...\"]}"
+            "من 4 إلى 20 عنوانًا تغطي الجزء كله بلا تكرار. خذها من المادة العلمية وحدها، لا من الفهرس أو الغلاف أو المقدمة أو قائمة الأهداف. " + "أعد JSON فقط: {\"skills\":[\"...\",\"...\"]}"
         return listOf("system" to system, "user" to about(subject, grade) + "نص الصفحات:\n" + text)
     }
 
@@ -79,7 +79,7 @@ object ReviewRules {
         return "أنت معلم سعودي خبير يكتب أسئلة مراجعة لطالب يريد التأكد من فهمه للمنهج، من الصفحات المعطاة فقط، من كتاب أو ملخص. " +
             "كل سؤال من نوع «اختر الإجابة الصحيحة»: $lang، وأربعة بدائل مختلفة ومعقولة وقصيرة، واحد منها فقط صحيح يقينًا، " +
             "ولا «جميع ما سبق» ولا «لا شيء مما سبق». يقيس السؤال الفهم لا الحفظ الحرفي متى أمكن، ويُجاب من النص وحده، " +
-            "ولا تستعمل مصطلحًا لم يرد فيه. لا يرى الطالب إلا السؤال وبدائله، فلا تشر إلى شكل أو صورة أو رسم أو جدول أو رقم صفحة، " +
+            "ولا تستعمل مصطلحًا لم يرد فيه. اسأل عن المادة العلمية نفسها لا عن الكتاب: لا تسأل عن الفهرس ولا عن أسماء الوحدات والفصول والدروس أو موضوعاتها أو ترتيبها أو عددها، ولا عن الغلاف أو المؤلفين أو قائمة الأهداف، وتجاهل هذه الأجزاء إن وردت في النص. لا يرى الطالب إلا السؤال وبدائله، فلا تشر إلى شكل أو صورة أو رسم أو جدول أو رقم صفحة، " +
             "ولا تكتب بدائل مثل «صحيح» و«خطأ» و«غير معروف» و«لا يمكن التحديد». " +
             "اكتب لكل سؤال المهارة التي يقيسها كما أُعطيت لك حرفيًا، ولا تكتب شرحًا: الطالب يطلبه بنفسه إن أراد. " +
             "أعد JSON فقط بهذا الشكل: " + "{\"questions\":[{\"skill\":\"...\",\"text\":\"...\",\"options\":[\"...\",\"...\",\"...\",\"...\"],\"answer\":0}]}" +
@@ -99,7 +99,7 @@ object ReviewRules {
 
     fun reviewMessages(text: String, items: List<ReviewQuestion>): List<Pair<String, String>> {
         val system = "أنت مراجع أسئلة دقيق. افحص كل سؤال على النص: هل الإجابة المعلّمة صحيحة يقينًا؟ هل يوجد بديل آخر صحيح أيضًا؟ " +
-            "هل اللغة سليمة والسؤال واضح؟ " + "أعد JSON فقط: {\"bad\":[{\"n\":رقم,\"why\":\"السبب\"}]} ولا تذكر السليم."
+            "هل اللغة سليمة والسؤال واضح؟ هل يسأل عن المادة العلمية نفسها لا عن فهرس الكتاب أو أسماء وحداته ودروسه؟ " + "أعد JSON فقط: {\"bad\":[{\"n\":رقم,\"why\":\"السبب\"}]} ولا تذكر السليم."
         val shown = JSONArray(items.mapIndexed { i, q -> JSONObject().put("n", i + 1).put("text", q.text).put("options", JSONArray(q.options)).put("answer", q.answer) })
         return listOf("system" to system, "user" to "الأسئلة:\n$shown\n\nالنص:\n$text")
     }
@@ -119,6 +119,16 @@ object ReviewRules {
         "|^(في|من)\\s+(الشكل|الصورة|الرسم)\\s*[،,:]|^(من خلال|حسب|وفق)\\s+(الشكل|الصورة|الرسم)(?!\\p{L})|\\b(figure|diagram|picture|image|chart|table)\\s+(below|above|shows|shown)\\b|\\b(in|from) the (figure|diagram|picture|image)\\b", RegexOption.IGNORE_CASE)
     /** Whether a stem points at a figure or a table: the student sees none. */
     fun needsFigure(text: String) = figure.containsMatchIn(text)
+
+    private val outline = Regex("(وفق|حسب)[ًا]*\\s+ل?(ل|ال)?(فهرس|جدول\\s+المحتويات|محتويات\\s+(الكتاب|الوحدة|الفصل))|(ورد|جاء|ذكر|يظهر|المذكور|الوارد)\\S*\\s+في\\s+(ال)?فهرس" +
+        "|(عنوان|موضوع)\\s+(هذا\\s+|هذه\\s+)?(الدرس|الوحدة|الفصل|الباب)(?!\\w|\\s+(الوطنية|العربية|الإسلامية))" +
+        "|(الدرس|الوحدة|الفصل|الباب)\\s+(الأولى?|الاولى?|الثانية?|الثالثة?|الرابعة?|الخامسة?|السادسة?|السابعة?|الثامنة?|التاسعة?|العاشرة?|\\d+)(?!\\w)\\s+((في|من)\\s+(الدرس|الوحدة|الفصل|الباب|الكتاب|المقرر|المنهج|الجزء)|[يت]تناول|عنوان|بعنوان)" +
+        "|(اسم|[يت]تناول(ه|ها)?|[يت]تحدث\\s+(عنه|عنها))\\s+(الدرس|الوحدة|الفصل|الباب)\\s+(الأولى?|الاولى?|الثانية?|الثالثة?|الرابعة?|الخامسة?|السادسة?|السابعة?|الثامنة?|التاسعة?|العاشرة?|\\d+)(?!\\w)" +
+        "|عدد\\s+(دروس|وحدات|فصول|أبواب)\\s+(هذا\\s+|هذه\\s+)?(الكتاب|الوحدة|الفصل|الباب|المقرر|المنهج)(?!\\w)|كم\\s+درس[ًا]*\\s|في\\s+أي\\s+(درس|صفحة)(?!\\w)" +
+        "|\\b(according\\s+to|per|listed\\s+in|shown\\s+in)\\s+the\\s+table\\s+of\\s+contents\\b|\\b(title|topic)\\s+of\\s+(the\\s+|this\\s+)?((first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth)\\s+)?(unit|lesson|chapter)\\b" +
+        "|\\bname\\s+of\\s+(the\\s+)?((first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth)\\s+(unit|lesson|chapter)|(unit|lesson|chapter)\\s+\\d+)\\b|\\bwhich\\s+(lesson|chapter|page)\\b|\\bhow\\s+many\\s+(lessons|chapters)\\b", RegexOption.IGNORE_CASE)
+    /** Whether a stem asks about the book's outline (its contents page, the names or order of its units), not its subject. */
+    fun asksOutline(text: String) = outline.containsMatchIn(text)
 
     private val noAnswer = setOf("غير معروف", "لا أعرف", "لا يمكن التحديد", "لا يمكن تحديد ذلك", "لا يمكن تحديده", "unknown", "not sure", "cannot be determined")
     /** Options that ask for no understanding: «غير معروف», or «صحيح» beside «خطأ». */
@@ -163,7 +173,7 @@ object ReviewRules {
     fun clean(raw: Any?, skills: List<String>, fallback: String): ReviewQuestion? {
         val d = raw as? JSONObject ?: return null
         val text = squash(pyString(d.opt("text")))
-        if (text.codePointCount(0, text.length) !in 5..300 || needsFigure(text)) return null
+        if (text.codePointCount(0, text.length) !in 5..300 || needsFigure(text) || asksOutline(text)) return null
         val list = d.optJSONArray("options") ?: return null
         val options = (0 until list.length()).map { squash(pyString(list.opt(it))) }
         if (options.size != 4 || options.any { it.isEmpty() || it.codePointCount(0, it.length) > 120 } ||

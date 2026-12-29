@@ -60,7 +60,7 @@ enum ReviewRules {
         let system = "أنت خبير مناهج سعودي. تقرأ جزءًا من كتاب مدرسي أو ملخص له وتستخرج أقسامه ومهاراته وأساليب الأسئلة التي تقيس فهمه، "
             + "بحسب طبيعة المادة نفسها: في اللغة مثلًا القواعد والمفردات والفهم القرائي والإملاء، وفي العلوم المفاهيم والتطبيق "
             + "وتفسير الظواهر، وفي الرياضيات أنواع المسائل، وهكذا. اكتب كل عنوان قصيرًا محددًا (لا يتجاوز 50 حرفًا) \(labels)، "
-            + "من 4 إلى 20 عنوانًا تغطي الجزء كله بلا تكرار. "
+            + "من 4 إلى 20 عنوانًا تغطي الجزء كله بلا تكرار. خذها من المادة العلمية وحدها، لا من الفهرس أو الغلاف أو المقدمة أو قائمة الأهداف. "
             + #"أعد JSON فقط: {"skills":["...","..."]}"#
         return [["role": "system", "content": system],
                 ["role": "user", "content": about(subject, grade) + "نص الصفحات:\n" + text]]
@@ -111,7 +111,7 @@ enum ReviewRules {
         return "أنت معلم سعودي خبير يكتب أسئلة مراجعة لطالب يريد التأكد من فهمه للمنهج، من الصفحات المعطاة فقط، من كتاب أو ملخص. "
             + "كل سؤال من نوع «اختر الإجابة الصحيحة»: \(lang)، وأربعة بدائل مختلفة ومعقولة وقصيرة، واحد منها فقط صحيح يقينًا، "
             + "ولا «جميع ما سبق» ولا «لا شيء مما سبق». يقيس السؤال الفهم لا الحفظ الحرفي متى أمكن، ويُجاب من النص وحده، "
-            + "ولا تستعمل مصطلحًا لم يرد فيه. لا يرى الطالب إلا السؤال وبدائله، فلا تشر إلى شكل أو صورة أو رسم أو جدول أو رقم صفحة، "
+            + "ولا تستعمل مصطلحًا لم يرد فيه. اسأل عن المادة العلمية نفسها لا عن الكتاب: لا تسأل عن الفهرس ولا عن أسماء الوحدات والفصول والدروس أو موضوعاتها أو ترتيبها أو عددها، ولا عن الغلاف أو المؤلفين أو قائمة الأهداف، وتجاهل هذه الأجزاء إن وردت في النص. لا يرى الطالب إلا السؤال وبدائله، فلا تشر إلى شكل أو صورة أو رسم أو جدول أو رقم صفحة، "
             + "ولا تكتب بدائل مثل «صحيح» و«خطأ» و«غير معروف» و«لا يمكن التحديد». "
             + "اكتب لكل سؤال المهارة التي يقيسها كما أُعطيت لك حرفيًا، ولا تكتب شرحًا: الطالب يطلبه بنفسه إن أراد. "
             + "أعد JSON فقط بهذا الشكل: "
@@ -134,7 +134,7 @@ enum ReviewRules {
     /// The second provider's review of the answers, listing the faulty ones by number.
     static func reviewMessages(text: String, items: [ReviewQuestion]) -> [[String: String]] {
         let system = "أنت مراجع أسئلة دقيق. افحص كل سؤال على النص: هل الإجابة المعلّمة صحيحة يقينًا؟ هل يوجد بديل آخر صحيح أيضًا؟ "
-            + "هل اللغة سليمة والسؤال واضح؟ "
+            + "هل اللغة سليمة والسؤال واضح؟ هل يسأل عن المادة العلمية نفسها لا عن فهرس الكتاب أو أسماء وحداته ودروسه؟ "
             + #"أعد JSON فقط: {"bad":[{"n":رقم,"why":"السبب"}]} ولا تذكر السليم."#
         let user = "الأسئلة:\n" + shownJSON(items) + "\n\nالنص:\n" + text
         return [["role": "system", "content": system], ["role": "user", "content": user]]
@@ -220,6 +220,19 @@ enum ReviewRules {
         Pattern.firstMatch(figure, in: text, options: [.caseInsensitive]) != nil
     }
 
+    private static let outline = #"(وفق|حسب)[ًا]*\s+ل?(ل|ال)?(فهرس|جدول\s+المحتويات|محتويات\s+(الكتاب|الوحدة|الفصل))|(ورد|جاء|ذكر|يظهر|المذكور|الوارد)\S*\s+في\s+(ال)?فهرس"#
+        + #"|(عنوان|موضوع)\s+(هذا\s+|هذه\s+)?(الدرس|الوحدة|الفصل|الباب)(?!\w|\s+(الوطنية|العربية|الإسلامية))"#
+        + #"|(الدرس|الوحدة|الفصل|الباب)\s+(الأولى?|الاولى?|الثانية?|الثالثة?|الرابعة?|الخامسة?|السادسة?|السابعة?|الثامنة?|التاسعة?|العاشرة?|\d+)(?!\w)\s+((في|من)\s+(الدرس|الوحدة|الفصل|الباب|الكتاب|المقرر|المنهج|الجزء)|[يت]تناول|عنوان|بعنوان)"#
+        + #"|(اسم|[يت]تناول(ه|ها)?|[يت]تحدث\s+(عنه|عنها))\s+(الدرس|الوحدة|الفصل|الباب)\s+(الأولى?|الاولى?|الثانية?|الثالثة?|الرابعة?|الخامسة?|السادسة?|السابعة?|الثامنة?|التاسعة?|العاشرة?|\d+)(?!\w)"#
+        + #"|عدد\s+(دروس|وحدات|فصول|أبواب)\s+(هذا\s+|هذه\s+)?(الكتاب|الوحدة|الفصل|الباب|المقرر|المنهج)(?!\w)|كم\s+درس[ًا]*\s|في\s+أي\s+(درس|صفحة)(?!\w)"#
+        + #"|\b(according\s+to|per|listed\s+in|shown\s+in)\s+the\s+table\s+of\s+contents\b|\b(title|topic)\s+of\s+(the\s+|this\s+)?((first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth)\s+)?(unit|lesson|chapter)\b"#
+        + #"|\bname\s+of\s+(the\s+)?((first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth)\s+(unit|lesson|chapter)|(unit|lesson|chapter)\s+\d+)\b|\bwhich\s+(lesson|chapter|page)\b|\bhow\s+many\s+(lessons|chapters)\b"#
+
+    /// Whether a stem asks about the book's outline (its contents page, the names or order of its units), not its subject.
+    static func asksOutline(_ text: String) -> Bool {
+        Pattern.firstMatch(outline, in: text, options: [.caseInsensitive]) != nil
+    }
+
     private static let noAnswer: Set<String> = ["غير معروف", "لا أعرف", "لا يمكن التحديد", "لا يمكن تحديد ذلك", "لا يمكن تحديده",
                                                 "unknown", "not sure", "cannot be determined"]
 
@@ -258,7 +271,7 @@ enum ReviewRules {
     static func clean(_ raw: Any, skills: [String], fallback: String) -> ReviewQuestion? {
         guard let d = raw as? [String: Any] else { return nil }
         let text = squash(pyString(d["text"]))
-        guard (5...300).contains(text.unicodeScalars.count), !needsFigure(text) else { return nil }
+        guard (5...300).contains(text.unicodeScalars.count), !needsFigure(text), !asksOutline(text) else { return nil }
 
         guard let list = d["options"] as? [Any] else { return nil }
         let options = list.map { squash(pyString($0)) }
