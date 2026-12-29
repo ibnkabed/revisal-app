@@ -284,7 +284,7 @@ fun AnswerRow(app: AppState, n: Int, q: ReviewQuestion, chosen: Int?, track: Tra
     Panel {
         Row(verticalAlignment = Alignment.Top) {
             Icon(if (right) Icons.Filled.CheckCircle else Icons.Filled.Cancel, null, tint = if (right) Color(0xFF2E7D32) else Color(0xFFD32F2F))
-            Spacer(Modifier.width(6.dp)); Text("$n. ${Formula.shown(q.text)}", fontWeight = FontWeight.Medium)
+            Spacer(Modifier.width(6.dp)); Text("\u200F$n. ${Formula.shown(q.text)}", fontWeight = FontWeight.Medium)
         }
         if (q.skill.isNotEmpty()) Text(q.skill, fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
         if (chosen != null && !right) Text("إجابتك: ${optionLetters[chosen]}) ${Formula.shown(q.options[chosen])}", color = Color(0xFFD32F2F), fontSize = 14.sp)

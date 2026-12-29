@@ -338,7 +338,7 @@ struct AnswerRow: View {
             HStack(alignment: .top) {
                 Image(systemName: right ? "checkmark.circle.fill" : "xmark.circle.fill")
                     .foregroundColor(right ? .green : .red)
-                Text("\(n). \(Formula.shown(question.text))").font(.body.weight(.medium))
+                Text("\u{200F}\(n). \(Formula.shown(question.text))").font(.body.weight(.medium))
             }
             SkillTag(skill: question.skill)
             if let chosen, !right {
