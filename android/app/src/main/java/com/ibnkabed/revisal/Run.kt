@@ -159,7 +159,7 @@ fun QuestionBody(q: ReviewQuestion, theme: SectionTheme) {
                         Text("النص", color = theme.color, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                         Icon(if (open) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore, null, tint = theme.color)
                     }
-                    if (open) Text(text.substring(0, split), fontSize = 15.sp, lineHeight = 24.sp, modifier = Modifier.heightIn(max = 260.dp).verticalScroll(rememberScrollState()))
+                    if (open) Text(Formula.shown(text.substring(0, split)), fontSize = 15.sp, lineHeight = 24.sp, modifier = Modifier.heightIn(max = 260.dp).verticalScroll(rememberScrollState()))
                 }
                 Stem(text.substring(split + 2))
             }
@@ -170,7 +170,7 @@ fun QuestionBody(q: ReviewQuestion, theme: SectionTheme) {
             val b = text.substring(second + "القيمة الثانية:".length).trim(' ', '،', ',')
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("قارن بين", color = theme.color, fontWeight = FontWeight.Bold)
-                if (intro.isNotEmpty()) Text(intro)
+                if (intro.isNotEmpty()) Text(Formula.shown(intro))
                 Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min).background(theme.color.copy(alpha = 0.07f), RoundedCornerShape(14.dp))
                     .border(1.dp, theme.color.copy(alpha = 0.35f), RoundedCornerShape(14.dp))) {
                     ValueCell("القيمة الأولى", a, theme, Modifier.weight(1f))
@@ -184,20 +184,20 @@ fun QuestionBody(q: ReviewQuestion, theme: SectionTheme) {
             Text("اختر العلاقة المشابهة", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 14.sp)
             Row(Modifier.fillMaxWidth().background(theme.color.copy(alpha = 0.08f), RoundedCornerShape(14.dp)).padding(vertical = 14.dp),
                 horizontalArrangement = Arrangement.Center) {
-                Text(parts[0], fontSize = 22.sp, fontWeight = FontWeight.Bold); Text("  :  ", fontSize = 22.sp, color = theme.color); Text(parts[1], fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                Text(Formula.shown(parts[0]), fontSize = 22.sp, fontWeight = FontWeight.Bold); Text("  :  ", fontSize = 22.sp, color = theme.color); Text(Formula.shown(parts[1]), fontSize = 22.sp, fontWeight = FontWeight.Bold)
             }
         }
         else -> Stem(text)
     }
 }
 
-@Composable private fun Stem(text: String) = Text(text, fontSize = 19.sp, fontWeight = FontWeight.SemiBold, lineHeight = 28.sp)
+@Composable private fun Stem(text: String) = Text(Formula.shown(text), fontSize = 19.sp, fontWeight = FontWeight.SemiBold, lineHeight = 28.sp)
 
 @Composable
 private fun ValueCell(title: String, value: String, theme: SectionTheme, modifier: Modifier) {
     Column(modifier.padding(10.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(title, color = theme.color, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-        Text(value, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
+        Text(Formula.shown(value), fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
     }
 }
 
@@ -222,7 +222,7 @@ fun OptionButton(letter: String, text: String, tint: Color, state: Look, enabled
             Text(letter, fontWeight = FontWeight.Bold, color = if (strong) Color.White else color)
         }
         Spacer(Modifier.width(12.dp))
-        Text(text, Modifier.weight(1f))
+        Text(Formula.shown(text), Modifier.weight(1f))
         if (state == Look.RIGHT) Icon(Icons.Filled.CheckCircle, null, tint = Color(0xFF2E7D32))
         if (state == Look.WRONG) Icon(Icons.Filled.Cancel, null, tint = Color(0xFFD32F2F))
     }
@@ -234,9 +234,9 @@ fun Feedback(right: Boolean, answer: String, letter: String, explanation: String
         Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(if (right) Icons.Filled.Verified else Icons.Filled.Lightbulb, null, tint = if (right) Color(0xFF2E7D32) else Color(0xFFEF6C00))
             Spacer(Modifier.width(6.dp))
-            Text(if (right) "إجابة صحيحة" else "الإجابة الصحيحة: $letter) $answer", fontWeight = FontWeight.Bold, color = if (right) Color(0xFF2E7D32) else Color(0xFFEF6C00))
+            Text(if (right) "إجابة صحيحة" else "الإجابة الصحيحة: $letter) ${Formula.shown(answer)}", fontWeight = FontWeight.Bold, color = if (right) Color(0xFF2E7D32) else Color(0xFFEF6C00))
         }
-        if (explanation.isNotEmpty()) Text(explanation)
+        if (explanation.isNotEmpty()) Text(Formula.shown(explanation))
     }
 }
 
@@ -284,12 +284,12 @@ fun AnswerRow(app: AppState, n: Int, q: ReviewQuestion, chosen: Int?, track: Tra
     Panel {
         Row(verticalAlignment = Alignment.Top) {
             Icon(if (right) Icons.Filled.CheckCircle else Icons.Filled.Cancel, null, tint = if (right) Color(0xFF2E7D32) else Color(0xFFD32F2F))
-            Spacer(Modifier.width(6.dp)); Text("$n. ${q.text}", fontWeight = FontWeight.Medium)
+            Spacer(Modifier.width(6.dp)); Text("$n. ${Formula.shown(q.text)}", fontWeight = FontWeight.Medium)
         }
         if (q.skill.isNotEmpty()) Text(q.skill, fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
-        if (chosen != null && !right) Text("إجابتك: ${optionLetters[chosen]}) ${q.options[chosen]}", color = Color(0xFFD32F2F), fontSize = 14.sp)
+        if (chosen != null && !right) Text("إجابتك: ${optionLetters[chosen]}) ${Formula.shown(q.options[chosen])}", color = Color(0xFFD32F2F), fontSize = 14.sp)
         else if (chosen == null) Text("لم تُجب", color = Color(0xFFD32F2F), fontSize = 14.sp)
-        Text("الصحيحة: ${optionLetters[q.answer]}) ${q.options[q.answer]}", color = Color(0xFF2E7D32), fontSize = 14.sp)
+        Text("الصحيحة: ${optionLetters[q.answer]}) ${Formula.shown(q.options[q.answer])}", color = Color(0xFF2E7D32), fontSize = 14.sp)
         if (q.explanation.isNotEmpty()) Footer(q.explanation)
         ExplainBox(app, q, chosen, track, unitId)
     }
@@ -310,7 +310,7 @@ fun ExplainBox(app: AppState, q: ReviewQuestion, chosen: Int?, track: Track, uni
         val old = if (saved == null) app.store.explanation(q.id) else null
         (saved ?: old)?.let {
             Text(if (saved == null) "شرح محفوظ من قبل" else "الشرح", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text(it, fontSize = 15.sp)
+            Text(Formula.shown(it), fontSize = 15.sp)
             if (old != null && ReviewRules.mentionsLetter(old)) Text("قد تشير الحروف في هذا الشرح إلى ترتيب سابق للخيارات.", fontSize = 12.sp, color = Color(0xFFEF6C00))
         }
         when {

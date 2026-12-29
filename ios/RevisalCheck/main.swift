@@ -257,6 +257,7 @@ func bankCheck(_ folder: String) {
         do {
             let bank = try Bank.load(Data(contentsOf: url))
             check(bank.track == track, "\(track.rawValue).json: \(bank.questions.count) questions, \(bank.sections.count) sections")
+            formulasInBank(bank)
             let images = Set(bank.questions.compactMap(\.image))
             for name in images {
                 let path = URL(fileURLWithPath: folder).appendingPathComponent("images").appendingPathComponent(name).path
@@ -268,8 +269,36 @@ func bankCheck(_ folder: String) {
     }
 }
 
+/// Every formula inside an Arabic sentence is one piece read from the left (the cases of FormulaTest.kt).
+func marked(_ text: String) -> String {
+    Formula.isolate(text).replacingOccurrences(of: "\u{2066}", with: "⟦").replacingOccurrences(of: "\u{2069}", with: "⟧")
+}
+
+func formulaSelftest() {
+    for (text, want) in [("التفاعل N₂ + 3H₂ → 2NH₃ هو", "التفاعل ⟦N₂ + 3H₂ → 2NH₃⟧ هو"),
+                         ("النقطة A(3, 5) تقع", "النقطة ⟦A(3, 5)⟧ تقع"),
+                         ("المتجه ⟨5، 3⟩ هو", "المتجه ⟦⟨5، 3⟩⟧ هو"),
+                         ("نهاية lim x→∞ (8x² + x)/(4x³) تساوي", "نهاية ⟦lim x→∞ (8x² + x)/(4x³)⟧ تساوي"),
+                         ("المصفوفة |2 −3; 0 1| هي", "المصفوفة ⟦|2 −3; 0 1|⟧ هي"),
+                         ("من 10–30 سنة", "من 10–30 سنة"),
+                         ("5(2م + 2) = 10 + 2م", "5(2م + 2) = 10 + 2م"),
+                         ("إذا كانت س³ = 343", "إذا كانت س³ = 343"),
+                         ("العنصر و₈Y → ₉X هو", "العنصر و⟦₈Y → ₉X⟧ هو"),
+                         ("(m∠A = 40° و m∠B = 50°)", "(⟦m∠A = 40°⟧ و ⟦m∠B = 50°⟧)")] {
+        check(marked(text) == want, "formula: \(marked(text))")
+    }
+    check(Formula.shown("−5") == "\u{2066}−5\u{2069}", "a lone number keeps its sign on the left")
+}
+
+func formulasInBank(_ bank: BankFile) {
+    let left = bank.questions.flatMap { q in ([q.text] + q.options).filter { text in
+        Pattern.firstMatch(#"[\u0600-\u06ff]"#, in: text) != nil && Pattern.firstMatch(#"[A-Za-z0-9₀-₉⁺⁻)⟧]\s*[→⇌]\s*[A-Za-z0-9⟦]|∠\s*[A-Z0-9]|[(⟨]\s*[\-−]?[0-9]+\s*[,،]\s*[\-−]?[0-9]+\s*[)⟩]"#, in: Pattern.replace("⟦.*?⟧", in: marked(text), with: "⟦⟧")) != nil
+    } }
+    check(left.isEmpty, "\(bank.track.rawValue): every formula is one piece \(left.prefix(3))")
+}
+
 let args = CommandLine.arguments
-if args.contains("--review-selftest") { reviewSelftest(); skillStatsSelftest(); largeBookSelftest() }
+if args.contains("--review-selftest") { reviewSelftest(); skillStatsSelftest(); largeBookSelftest(); formulaSelftest() }
 if args.contains("--bank-selftest") { bankSelftest() }
 if let i = args.firstIndex(of: "--bank-check"), i + 1 < args.count { bankCheck(args[i + 1]) }
 if args.count < 2 {

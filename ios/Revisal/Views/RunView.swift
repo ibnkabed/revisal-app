@@ -202,7 +202,7 @@ struct OptionButton: View {
                 Text(letter).font(.headline).frame(width: 30, height: 30)
                     .foregroundColor(state == .idle || state == .dim ? color : .white)
                     .background(Circle().fill(state == .idle || state == .dim ? color.opacity(0.15) : color))
-                Text(text).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+                Text(Formula.shown(text)).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
                 if state == .right { Image(systemName: "checkmark.circle.fill").foregroundColor(.green) }
                 if state == .wrong { Image(systemName: "xmark.circle.fill").foregroundColor(.red) }
@@ -234,12 +234,12 @@ struct Feedback: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Label(right ? "إجابة صحيحة" : "الإجابة الصحيحة: \(letter)) \(answer)",
+            Label(right ? "إجابة صحيحة" : "الإجابة الصحيحة: \(letter)) \(Formula.shown(answer))",
                   systemImage: right ? "checkmark.seal.fill" : "lightbulb.fill")
                 .font(.headline)
                 .foregroundColor(right ? .green : .orange)
             if !explanation.isEmpty {
-                Text(explanation).fixedSize(horizontal: false, vertical: true)
+                Text(Formula.shown(explanation)).fixedSize(horizontal: false, vertical: true)
             }
         }
         .padding(12)
@@ -338,18 +338,18 @@ struct AnswerRow: View {
             HStack(alignment: .top) {
                 Image(systemName: right ? "checkmark.circle.fill" : "xmark.circle.fill")
                     .foregroundColor(right ? .green : .red)
-                Text("\(n). \(question.text)").font(.body.weight(.medium))
+                Text("\(n). \(Formula.shown(question.text))").font(.body.weight(.medium))
             }
             SkillTag(skill: question.skill)
             if let chosen, !right {
-                Text("إجابتك: \(optionLetters[chosen])) \(question.options[chosen])").foregroundColor(.red).font(.callout)
+                Text("إجابتك: \(optionLetters[chosen])) \(Formula.shown(question.options[chosen]))").foregroundColor(.red).font(.callout)
             } else if chosen == nil {
                 Text("لم تُجب").foregroundColor(.red).font(.callout)
             }
-            Text("الصحيحة: \(optionLetters[question.answer])) \(question.options[question.answer])")
+            Text("الصحيحة: \(optionLetters[question.answer])) \(Formula.shown(question.options[question.answer]))")
                 .foregroundColor(.green).font(.callout)
             if !question.explanation.isEmpty {
-                Text(question.explanation).font(.callout).foregroundColor(.secondary)
+                Text(Formula.shown(question.explanation)).font(.callout).foregroundColor(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
             ExplainBox(question: question, chosen: chosen, track: track, unitId: unitId)
@@ -381,7 +381,7 @@ struct ExplainBox: View {
                 if let text = saved ?? old {
                     Label(saved == nil ? "شرح محفوظ من قبل" : "الشرح", systemImage: "text.bubble")
                         .font(.subheadline.weight(.bold)).foregroundColor(.secondary)
-                    Text(text).font(.callout).fixedSize(horizontal: false, vertical: true)
+                    Text(Formula.shown(text)).font(.callout).fixedSize(horizontal: false, vertical: true)
                     if let old, ReviewRules.mentionsLetter(old) {
                         Text("قد تشير الحروف في هذا الشرح إلى ترتيب سابق للخيارات.").font(.caption).foregroundColor(.orange)
                     }

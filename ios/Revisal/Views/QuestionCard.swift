@@ -102,7 +102,7 @@ struct QuestionBody: View {
             VStack(alignment: .leading, spacing: 10) {
                 DisclosureGroup(isExpanded: $showPassage) {
                     ScrollView {
-                        Text(passage).font(.callout).lineSpacing(5)
+                        Text(Formula.shown(passage)).font(.callout).lineSpacing(5)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     .frame(maxHeight: 260)
@@ -116,7 +116,7 @@ struct QuestionBody: View {
         case .comparison(let intro, let first, let second):
             VStack(alignment: .leading, spacing: 10) {
                 Text("قارن بين").font(.headline).foregroundColor(theme.color)
-                if !intro.isEmpty { Text(intro).font(.body).fixedSize(horizontal: false, vertical: true) }
+                if !intro.isEmpty { Text(Formula.shown(intro)).font(.body).fixedSize(horizontal: false, vertical: true) }
                 HStack(spacing: 0) {
                     valueCell("القيمة الأولى", first)
                     Rectangle().fill(theme.color.opacity(0.3)).frame(width: 1)
@@ -129,9 +129,9 @@ struct QuestionBody: View {
             VStack(spacing: 8) {
                 Text("اختر العلاقة المشابهة").font(.subheadline).foregroundColor(.secondary)
                 HStack(spacing: 14) {
-                    Text(left)
+                    Text(Formula.shown(left))
                     Text(":").foregroundColor(theme.color)
-                    Text(right)
+                    Text(Formula.shown(right))
                 }
                 .font(.title2.weight(.bold))
                 .padding(.vertical, 14).frame(maxWidth: .infinity)
@@ -144,13 +144,13 @@ struct QuestionBody: View {
     }
 
     private func stem(_ text: String) -> some View {
-        Text(text).font(.title3.weight(.semibold)).lineSpacing(4).fixedSize(horizontal: false, vertical: true)
+        Text(Formula.shown(text)).font(.title3.weight(.semibold)).lineSpacing(4).fixedSize(horizontal: false, vertical: true)
     }
 
     private func valueCell(_ title: String, _ value: String) -> some View {
         VStack(spacing: 6) {
             Text(title).font(.caption.weight(.bold)).foregroundColor(theme.color)
-            Text(value).font(.body.weight(.semibold)).multilineTextAlignment(.center)
+            Text(Formula.shown(value)).font(.body.weight(.semibold)).multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
         }
         .padding(10).frame(maxWidth: .infinity)
