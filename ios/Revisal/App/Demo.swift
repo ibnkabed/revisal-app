@@ -1,7 +1,7 @@
 import Foundation
 
 /// Screenshot mode for the README (2026-11-02): `-demo <screen>` opens the app on sample data in a folder of
-/// its own, never the student's. Screens: curricula, bank, question, answered, result, skills, book, unit, settings. The CI job
+/// its own, never the student's. Screens: curricula, bank, question, answered, result, skills, book, unit, formula, settings. The CI job
 /// `screenshots.yml` launches each one in the simulator and saves the screen.
 enum Demo {
     static let screen: String? = {
@@ -14,7 +14,7 @@ enum Demo {
     static var tab: Int {
         switch screen {
         case "curricula", "book", "unit": return 0
-        case "answered": return 1
+        case "answered", "formula": return 1
         case "settings": return 3
         default: return 2
         }
@@ -26,6 +26,7 @@ enum Demo {
         case "question": return "demo-quant"
         case "answered": return "demo-physics"
         case "result": return "demo-result"
+        case "formula": return "demo-formula"
         default: return nil
         }
     }
@@ -70,6 +71,12 @@ enum Demo {
             db.explanations[ReviewRules.explanationKey(first, chosen: s.choices[0])] = "الإجابة الصحيحة «\(first.options[first.answer])»: "
                 + "هذا ما يعطيه القانون مباشرة عند التعويض بالقيم المعطاة في السؤال، أما الخيار الذي اخترته فينتج عن "
                 + "الخلط بين الكميتين، فتأكد من وحدة كل منهما قبل التعويض."
+        }
+        let formulas = tahsili.filter { $0.text.contains("→") && $0.text.contains("التفاعل") && $0.options.contains { $0.contains("⁺") } }
+        if screen == "formula", !formulas.isEmpty {
+            var s = ReviewSet(title: "التحصيلي · الكيمياء", source: ReviewSource(track: .tahsili, section: "chemistry", count: 10), questions: formulas)
+            s.id = "demo-formula"
+            sets.append(s)
         }
         if !verbal.isEmpty {
             var s = ReviewSet(title: "القدرات · اللفظي", source: ReviewSource(track: .qudurat, section: "verbal", count: 10),
