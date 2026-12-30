@@ -571,6 +571,11 @@ fun SettingsScreen(app: AppState) {
         }
         item {
             Panel {
+                TextButton({ Support.open(context) }) { Icon(Icons.Filled.Sms, null); Spacer(Modifier.width(6.dp)); Text("الدعم الفني") }
+            }
+        }
+        item {
+            Panel {
                 Text("عن التطبيق", fontWeight = FontWeight.SemiBold)
                 Row { Text("النسخة", Modifier.weight(1f)); Text(BuildConfig.VERSION_NAME) }
                 TextButton({ context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/ibnkabed/revisal-app"))) }) { Text("Revisal على GitHub") }

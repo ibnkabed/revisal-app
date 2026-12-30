@@ -318,6 +318,8 @@ class AppUiTest {
     @Test fun test4_Settings() {
         tap("الإعدادات")
         waitFor("Google Gemini"); shot("18-settings")
+        rule.onNode(hasScrollAction()).performScrollToNode(hasText("الدعم الفني"))
+        assertTrue(Support.url, Support.url.startsWith("https://ibnkabed-support.pages.dev/?app=revisal&v=${BuildConfig.VERSION_NAME}&os=android&lang=ar"))
         rule.onNode(hasScrollAction()).performScrollToNode(hasText("Revisal على GitHub"))
         shot("19-settings-about")
     }

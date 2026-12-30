@@ -66,6 +66,10 @@ struct SettingsView: View {
                     Text("كل بياناتك في هذا الجوال وحده: الكتب ووحداتها والمراجعات وتقدّمك في البنوك. احفظ نسخة في «الملفات» أو iCloud Drive من حين لآخر.")
                 }
 
+                Section {
+                    Link(destination: Support.url) { Label("الدعم الفني", systemImage: "text.bubble") }
+                }
+
                 Section("عن التطبيق") {
                     LabeledContent("النسخة", value: appVersion)
                     Link("Revisal على GitHub", destination: URL(string: "https://github.com/ibnkabed/revisal-app")!)
