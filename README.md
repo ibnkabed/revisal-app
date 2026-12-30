@@ -66,7 +66,7 @@
 
 ## البناء
 
-يُبنى التطبيق بلا Mac على GitHub Actions (`.github/workflows/build-ipa.yml`): يفحص قواعد المراجعة والبنكين، ثم يخرج `Revisal-unsigned.ipa`، وكل وسم `v*` يرفقه بإصدار.
+يُبنى التطبيق بلا Mac على GitHub Actions (`.github/workflows/build-ipa.yml`): يفحص قواعد المراجعة والبنكين، ثم يخرج `Revisal-unsigned.ipa`، ويُرفق بالإصدار عند نشره.
 
 ونسخة الأندرويد في مجلد [`android/`](android) بلغة Kotlin وJetpack Compose، بالقواعد والبنكين أنفسهم (مجلد `bank/` نفسه). ويبنيها `.github/workflows/android.yml` ويجرّبها في محاكي أندرويد: البنكان والمنهج ببديل عن مزوّد الذكاء الاصطناعي، و«اشرح لي» والنتيجة و«مهاراتي» والإعدادات.
 
